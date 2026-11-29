@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/doketfire/doketfire/internal/apperr"
+	"github.com/doketfire/doketfire/internal/authv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
 	"github.com/doketfire/doketfire/internal/schema"
 	"github.com/doketfire/doketfire/internal/store/migrate"
@@ -37,7 +38,9 @@ tables:
 type testEnv struct {
 	handler http.Handler
 	db      *sql.DB
+	schema  *schema.Schema
 	query   *queryv1.Service
+	auth    *authv1.Service
 }
 
 func newTestEnv(t *testing.T, deps Deps) *testEnv {
@@ -52,6 +55,9 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	if _, err := migrate.Apply(ctx, db, migrate.SystemMigrations()); err != nil {
+		t.Fatalf("Apply system migrations: %v", err)
+	}
 	if _, err := migrate.ApplySchema(ctx, db, sch); err != nil {
 		t.Fatalf("ApplySchema: %v", err)
 	}
@@ -59,9 +65,19 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 	if err != nil {
 		t.Fatalf("queryv1.New: %v", err)
 	}
+	authSvc, err := authv1.New(db, authv1.Config{
+		Secret: []byte("0123456789abcdef0123456789abcdef"),
+		Argon2: authv1.Argon2Params{Memory: 8 << 10, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32},
+	})
+	if err != nil {
+		t.Fatalf("authv1.New: %v", err)
+	}
 
 	deps.Schema = sch
 	deps.Query = q
+	if deps.AuthService == nil {
+		deps.AuthService = authSvc
+	}
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -69,7 +85,23 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return &testEnv{handler: h, db: db, query: q}
+	return &testEnv{handler: h, db: db, schema: sch, query: q, auth: authSvc}
+}
+
+// useAuth rebuilds the handler with real token authentication enabled.
+func (e *testEnv) useAuth(t *testing.T) {
+	t.Helper()
+	h, err := New(Deps{
+		Schema:      e.schema,
+		Query:       e.query,
+		Auth:        e.auth,
+		AuthService: e.auth,
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("New with auth: %v", err)
+	}
+	e.handler = h
 }
 
 func (e *testEnv) request(t *testing.T, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -346,16 +378,18 @@ func (panicAuthenticator) Authenticate(*http.Request) (Principal, error) {
 
 func TestAuthMiddlewareAndRecoverer(t *testing.T) {
 	t.Parallel()
+	// Health and auth endpoints are public, so use a protected route here.
+	protected := "/api/collections/items/records"
 	auth := &staticAuthenticator{principal: Principal{ID: "01USER", Role: "admin"}}
 	env := newTestEnv(t, Deps{Auth: auth})
-	rec := env.request(t, http.MethodGet, "/api/health", "", nil)
+	rec := env.request(t, http.MethodGet, protected, "", nil)
 	if rec.Code != http.StatusOK || !auth.called {
 		t.Fatalf("status = %d, auth called = %v", rec.Code, auth.called)
 	}
 
 	failing := &staticAuthenticator{err: errors.New("bad token")}
 	env = newTestEnv(t, Deps{Auth: failing})
-	rec = env.request(t, http.MethodGet, "/api/health", "", nil)
+	rec = env.request(t, http.MethodGet, protected, "", nil)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
@@ -364,7 +398,7 @@ func TestAuthMiddlewareAndRecoverer(t *testing.T) {
 	}
 
 	env = newTestEnv(t, Deps{Auth: panicAuthenticator{}})
-	rec = env.request(t, http.MethodGet, "/api/health", "", nil)
+	rec = env.request(t, http.MethodGet, protected, "", nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("panic status = %d, want 500", rec.Code)
 	}

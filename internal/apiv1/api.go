@@ -16,6 +16,8 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/doketfire/doketfire/internal/authn"
+	"github.com/doketfire/doketfire/internal/authv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
 	"github.com/doketfire/doketfire/internal/schema"
 )
@@ -30,13 +32,8 @@ type Config struct {
 }
 
 // Principal is the authenticated caller passed to downstream services. The
-// concrete v1 auth implementation arrives with DK-050..DK-056; this is the
-// stable shape consumed by handlers and, later, by policy.
-type Principal struct {
-	ID     string
-	Role   string
-	Scopes []string
-}
+// concrete v1 auth implementation lives in internal/authv1.
+type Principal = authn.Principal
 
 // Authenticator resolves a caller from a request. An error means 401.
 type Authenticator interface {
@@ -45,18 +42,20 @@ type Authenticator interface {
 
 // Deps are the services required by the API.
 type Deps struct {
-	Schema  *schema.Schema
-	Query   *queryv1.Service
-	Auth    Authenticator
-	OpenAPI []byte
-	Config  Config
-	Logger  *slog.Logger
+	Schema      *schema.Schema
+	Query       *queryv1.Service
+	Auth        Authenticator
+	AuthService *authv1.Service
+	OpenAPI     []byte
+	Config      Config
+	Logger      *slog.Logger
 }
 
 // Server is the v1 HTTP API.
 type Server struct {
 	query           *queryv1.Service
 	auth            Authenticator
+	authService     *authv1.Service
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
@@ -88,13 +87,16 @@ func New(deps Deps) (http.Handler, error) {
 		}
 	}
 
+	doc = augmentOpenAPI(doc)
+
 	s := &Server{
-		query:   deps.Query,
-		auth:    deps.Auth,
-		openapi: doc,
-		cfg:     cfg,
-		logger:  deps.Logger,
-		origins: make(map[string]struct{}, len(cfg.AllowedOrigins)),
+		query:       deps.Query,
+		auth:        deps.Auth,
+		authService: deps.AuthService,
+		openapi:     doc,
+		cfg:         cfg,
+		logger:      deps.Logger,
+		origins:     make(map[string]struct{}, len(cfg.AllowedOrigins)),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -113,6 +115,15 @@ func New(deps Deps) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPI)
+	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
+	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
+	mux.HandleFunc("GET /api/auth/me", s.handleMe)
+	mux.HandleFunc("POST /api/auth/keys", s.handleCreateAPIKey)
+	mux.HandleFunc("GET /api/auth/keys", s.handleListAPIKeys)
+	mux.HandleFunc("DELETE /api/auth/keys/{id}", s.handleRevokeAPIKey)
+	mux.HandleFunc("GET /api/auth/oauth/{provider}", s.handleOAuthStart)
+	mux.HandleFunc("GET /api/auth/oauth/{provider}/callback", s.handleOAuthCallback)
 	mux.HandleFunc("GET /api/collections/{name}/records", s.handleListRecords)
 	mux.HandleFunc("POST /api/collections/{name}/records", s.handleCreateRecord)
 	mux.HandleFunc("POST /api/collections/{name}/records/batch", s.handleBatchRecords)
@@ -155,7 +166,6 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 type requestIDKey struct{}
-type principalKey struct{}
 
 // RequestID returns the request ID associated with ctx, if any.
 func RequestID(ctx context.Context) string {
@@ -164,9 +174,6 @@ func RequestID(ctx context.Context) string {
 }
 
 // PrincipalFrom returns the authenticated caller associated with ctx.
-func PrincipalFrom(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(Principal)
-	return p, ok
-}
+func PrincipalFrom(ctx context.Context) (Principal, bool) { return authn.FromContext(ctx) }
 
 func newRequestID() string { return ulid.Make().String() }
