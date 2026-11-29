@@ -285,7 +285,13 @@ func TestServiceListRejectsBadCursorAndInput(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 
-	_, err = svc.List(context.Background(), ListRequest{Collection: "items", Limit: 2, Cursor: page.NextCursor[:len(page.NextCursor)-1] + "x"})
+	tampered := page.NextCursor[:len(page.NextCursor)-1]
+	if strings.HasSuffix(tampered, "x") {
+		tampered += "y"
+	} else {
+		tampered += "x"
+	}
+	_, err = svc.List(context.Background(), ListRequest{Collection: "items", Limit: 2, Cursor: tampered})
 	if !apperr.IsCode(err, apperr.CodeValidation) {
 		t.Fatalf("tampered cursor error = %v, want validation", err)
 	}
