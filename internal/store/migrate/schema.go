@@ -239,13 +239,19 @@ func CheckDrift(ctx context.Context, db DB, sch *schema.Schema) (DriftReport, er
 		}
 	}
 	for name := range existing {
-		if _, ok := expectedNames[name]; !ok && name != schemaTable && name != migrationsTable {
+		if _, ok := expectedNames[name]; !ok && !isSystemObject(name) {
 			report.Reasons = append(report.Reasons, fmt.Sprintf("extra object %q", name))
 		}
 	}
 
 	report.Drifted = len(report.Reasons) > 0
 	return report, nil
+}
+
+// isSystemObject reports whether name belongs to Doketfire's own tables and
+// indexes, which are managed by versioned migrations instead of the IR.
+func isSystemObject(name string) bool {
+	return strings.HasPrefix(name, "_dk_")
 }
 
 func normalizeSQL(s string) string {

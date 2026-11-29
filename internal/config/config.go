@@ -54,10 +54,22 @@ type DatabaseConfig struct {
 
 // AuthConfig configures authentication providers, roles, and token TTLs.
 type AuthConfig struct {
-	Providers  []string      `yaml:"providers"`
-	Roles      []string      `yaml:"roles"`
-	AccessTTL  time.Duration `yaml:"access_ttl"`
-	RefreshTTL time.Duration `yaml:"refresh_ttl"`
+	Providers  []string                       `yaml:"providers"`
+	Roles      []string                       `yaml:"roles"`
+	AccessTTL  time.Duration                  `yaml:"access_ttl"`
+	RefreshTTL time.Duration                  `yaml:"refresh_ttl"`
+	JWTSecret  string                         `yaml:"jwt_secret"`
+	Issuer     string                         `yaml:"issuer"`
+	Audience   string                         `yaml:"audience"`
+	OAuth      map[string]OAuthProviderConfig `yaml:"oauth"`
+}
+
+// OAuthProviderConfig configures a GitHub- or Google-style OAuth2 provider.
+type OAuthProviderConfig struct {
+	ClientID     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"client_secret"`
+	RedirectURL  string   `yaml:"redirect_url"`
+	Scopes       []string `yaml:"scopes"`
 }
 
 // StorageConfig configures file storage.
@@ -245,6 +257,35 @@ func applyEnv(cfg *Config) error {
 	if err := applyDurationEnv(&cfg.Auth.RefreshTTL, "DOKET_AUTH_REFRESH_TTL"); err != nil {
 		return err
 	}
+	if v, ok := lookupEnv("DOKET_AUTH_JWT_SECRET"); ok {
+		cfg.Auth.JWTSecret = v
+	}
+	if v, ok := lookupEnv("DOKET_AUTH_ISSUER"); ok {
+		cfg.Auth.Issuer = v
+	}
+	if v, ok := lookupEnv("DOKET_AUTH_AUDIENCE"); ok {
+		cfg.Auth.Audience = v
+	}
+	for _, provider := range []string{"github", "google"} {
+		envPrefix := "DOKET_AUTH_" + strings.ToUpper(provider) + "_"
+		key := strings.ToLower(provider)
+		pc := cfg.Auth.OAuth[key]
+		if v, ok := lookupEnv(envPrefix + "CLIENT_ID"); ok {
+			pc.ClientID = v
+		}
+		if v, ok := lookupEnv(envPrefix + "CLIENT_SECRET"); ok {
+			pc.ClientSecret = v
+		}
+		if v, ok := lookupEnv(envPrefix + "REDIRECT_URL"); ok {
+			pc.RedirectURL = v
+		}
+		if pc.ClientID != "" || pc.ClientSecret != "" || pc.RedirectURL != "" {
+			if cfg.Auth.OAuth == nil {
+				cfg.Auth.OAuth = make(map[string]OAuthProviderConfig)
+			}
+			cfg.Auth.OAuth[key] = pc
+		}
+	}
 	if v, ok := lookupEnv("DOKET_STORAGE_DRIVER"); ok {
 		cfg.Storage.Driver = v
 	}
@@ -374,6 +415,9 @@ func (c Config) Validate() error {
 	}
 	if c.Auth.RefreshTTL < c.Auth.AccessTTL {
 		return errors.New("config: auth.refresh_ttl must be >= auth.access_ttl")
+	}
+	if c.Auth.JWTSecret != "" && len(c.Auth.JWTSecret) < 32 {
+		return errors.New("config: auth.jwt_secret must be at least 32 bytes")
 	}
 
 	switch c.Storage.Driver {

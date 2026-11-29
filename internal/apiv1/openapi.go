@@ -1,0 +1,97 @@
+package apiv1
+
+import "encoding/json"
+
+// augmentOpenAPI adds the auth surface to the schema-generated document. It is
+// intentionally tolerant: a caller-supplied OpenAPI document is never rejected
+// because of documentation augmentation.
+func augmentOpenAPI(doc []byte) []byte {
+	var root map[string]any
+	if err := json.Unmarshal(doc, &root); err != nil {
+		return doc
+	}
+	paths, ok := root["paths"].(map[string]any)
+	if !ok {
+		paths = make(map[string]any)
+		root["paths"] = paths
+	}
+	for path, ops := range authOpenAPIPaths() {
+		if _, exists := paths[path]; !exists {
+			paths[path] = ops
+		}
+	}
+
+	components, ok := root["components"].(map[string]any)
+	if !ok {
+		components = make(map[string]any)
+		root["components"] = components
+	}
+	schemes, ok := components["securitySchemes"].(map[string]any)
+	if !ok {
+		schemes = make(map[string]any)
+		components["securitySchemes"] = schemes
+	}
+	if _, exists := schemes["apiKeyAuth"]; !exists {
+		schemes["apiKeyAuth"] = map[string]any{
+			"type": "apiKey",
+			"in":   "header",
+			"name": "Authorization",
+		}
+	}
+
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return doc
+	}
+	return append(out, '\n')
+}
+
+func authOpenAPIPaths() map[string]any {
+	ok := map[string]any{"200": map[string]any{"description": "OK"}}
+	created := map[string]any{"201": map[string]any{"description": "Created"}}
+	noContent := map[string]any{"204": map[string]any{"description": "Revoked"}}
+	secured := []map[string]any{{"bearerAuth": []any{}}, {"apiKeyAuth": []any{}}}
+
+	return map[string]any{
+		"/api/auth/register": map[string]any{
+			"post": operation("register", "Register with email and password", []string{"auth"}, ok),
+		},
+		"/api/auth/login": map[string]any{
+			"post": operation("login", "Login with email and password", []string{"auth"}, ok),
+		},
+		"/api/auth/refresh": map[string]any{
+			"post": operation("refresh", "Rotate a refresh token", []string{"auth"}, ok),
+		},
+		"/api/auth/me": map[string]any{
+			"get": securedOperation("me", "Current principal", []string{"auth"}, ok, secured),
+		},
+		"/api/auth/keys": map[string]any{
+			"post": securedOperation("createApiKey", "Create an API key", []string{"auth"}, created, secured),
+			"get":  securedOperation("listApiKeys", "List API keys", []string{"auth"}, ok, secured),
+		},
+		"/api/auth/keys/{id}": map[string]any{
+			"delete": securedOperation("revokeApiKey", "Revoke an API key", []string{"auth"}, noContent, secured),
+		},
+		"/api/auth/oauth/{provider}": map[string]any{
+			"get": operation("startOAuth", "Start a GitHub or Google OAuth flow", []string{"auth"}, ok),
+		},
+		"/api/auth/oauth/{provider}/callback": map[string]any{
+			"get": operation("completeOAuth", "Complete an OAuth flow", []string{"auth"}, ok),
+		},
+	}
+}
+
+func operation(id, summary string, tags []string, responses map[string]any) map[string]any {
+	return map[string]any{
+		"operationId": id,
+		"summary":     summary,
+		"tags":        tags,
+		"responses":   responses,
+	}
+}
+
+func securedOperation(id, summary string, tags []string, responses map[string]any, security []map[string]any) map[string]any {
+	op := operation(id, summary, tags, responses)
+	op["security"] = security
+	return op
+}

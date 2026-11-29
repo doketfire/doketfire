@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"strings"
+
+	"github.com/doketfire/doketfire/internal/authn"
 )
 
 // recoverer converts panics into stable 500 responses without leaking the
@@ -111,7 +114,7 @@ func (s *Server) originAllowed(origin string) bool {
 // added in DK-060..DK-064.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth == nil {
+		if s.auth == nil || isPublicPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -120,7 +123,17 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			s.writeError(w, r, apperrUnauthorized("invalid credentials", err))
 			return
 		}
-		ctx := context.WithValue(r.Context(), principalKey{}, principal)
+		ctx := authn.WithPrincipal(r.Context(), principal)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// isPublicPath lists routes that must be reachable without credentials.
+func isPublicPath(path string) bool {
+	switch path {
+	case "/api/health", "/api/openapi.json",
+		"/api/auth/register", "/api/auth/login", "/api/auth/refresh":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/auth/oauth/")
 }
