@@ -149,10 +149,15 @@ func (c *compiler) binary(n *Binary) (string, error) {
 		return "(" + left + " " + strings.ToUpper(string(n.Op)) + " " + right + ")", nil
 	}
 
-	left, ok := n.Left.(*Field)
-	if !ok {
-		return "", fmt.Errorf("query: left side of %s must be a field", n.Op)
+	if left, ok := n.Left.(*Field); ok {
+		return c.fieldBinary(n, left)
 	}
+	return c.valueBinary(n)
+}
+
+// fieldBinary compiles a comparison whose left side is a column. The right
+// side is always a literal, a param or a list, never another column.
+func (c *compiler) fieldBinary(n *Binary, left *Field) (string, error) {
 	colSQL, info, err := c.column(left.Path)
 	if err != nil {
 		return "", err
@@ -198,6 +203,13 @@ func (c *compiler) binary(n *Binary) (string, error) {
 		}
 		c.args = append(c.args, escapeLike(v)+"%")
 		return "(" + colSQL + " LIKE ? ESCAPE '\\')", nil
+	case OpEndsWith:
+		v, err := c.stringValue(n.Right)
+		if err != nil {
+			return "", err
+		}
+		c.args = append(c.args, "%"+escapeLike(v))
+		return "(" + colSQL + " LIKE ? ESCAPE '\\')", nil
 	case OpLike:
 		v, err := c.stringValue(n.Right)
 		if err != nil {
@@ -214,9 +226,7 @@ func (c *compiler) binary(n *Binary) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		op, ok := map[Op]string{
-			OpEq: "=", OpNe: "!=", OpLt: "<", OpLte: "<=", OpGt: ">", OpGte: ">=",
-		}[n.Op]
+		op, ok := comparisonSQL(n.Op)
 		if !ok {
 			return "", fmt.Errorf("query: unsupported binary op %q", n.Op)
 		}
@@ -225,6 +235,96 @@ func (c *compiler) binary(n *Binary) (string, error) {
 	default:
 		return "", fmt.Errorf("query: unsupported binary op %q", n.Op)
 	}
+}
+
+// valueBinary compiles comparisons where neither side is a column. Policy
+// compilation folds most of these into literals, but params such as now may
+// still reach the compiler.
+func (c *compiler) valueBinary(n *Binary) (string, error) {
+	switch n.Op {
+	case OpEq, OpNe, OpLt, OpLte, OpGt, OpGte:
+		left, err := c.operandValue(n.Left)
+		if err != nil {
+			return "", err
+		}
+		right, err := c.operandValue(n.Right)
+		if err != nil {
+			return "", err
+		}
+		op, ok := comparisonSQL(n.Op)
+		if !ok {
+			return "", fmt.Errorf("query: unsupported binary op %q", n.Op)
+		}
+		c.args = append(c.args, left, right)
+		return "(? " + op + " ?)", nil
+	case OpIn:
+		list, ok := n.Right.(*List)
+		if !ok {
+			return "", fmt.Errorf("query: in requires a list")
+		}
+		if len(list.Values) == 0 {
+			return "", fmt.Errorf("query: in list cannot be empty")
+		}
+		left, err := c.operandValue(n.Left)
+		if err != nil {
+			return "", err
+		}
+		c.args = append(c.args, left)
+		parts := make([]string, 0, len(list.Values))
+		for _, item := range list.Values {
+			v, err := c.operandValue(item)
+			if err != nil {
+				return "", err
+			}
+			c.args = append(c.args, v)
+			parts = append(parts, "?")
+		}
+		return "(? IN (" + strings.Join(parts, ", ") + "))", nil
+	case OpStartsWith, OpEndsWith, OpLike:
+		left, err := c.operandValue(n.Left)
+		if err != nil {
+			return "", err
+		}
+		v, err := c.stringValue(n.Right)
+		if err != nil {
+			return "", err
+		}
+		pattern := "%" + escapeLike(v) + "%"
+		if n.Op == OpStartsWith {
+			pattern = escapeLike(v) + "%"
+		} else if n.Op == OpEndsWith {
+			pattern = "%" + escapeLike(v)
+		}
+		c.args = append(c.args, left, pattern)
+		return "(? LIKE ? ESCAPE '\\')", nil
+	default:
+		return "", fmt.Errorf("query: left side of %s must be a field", n.Op)
+	}
+}
+
+func (c *compiler) operandValue(e Expr) (any, error) {
+	v, err := c.value(e)
+	if err != nil {
+		return nil, err
+	}
+	switch x := v.(type) {
+	case time.Time:
+		return x.UTC().UnixMilli(), nil
+	case bool:
+		if x {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	default:
+		return v, nil
+	}
+}
+
+func comparisonSQL(op Op) (string, bool) {
+	sql, ok := map[Op]string{
+		OpEq: "=", OpNe: "!=", OpLt: "<", OpLte: "<=", OpGt: ">", OpGte: ">=",
+	}[op]
+	return sql, ok
 }
 
 func (c *compiler) unary(n *Unary) (string, error) {
@@ -428,6 +528,8 @@ func coerceValue(t schema.FieldType, v any) (any, error) {
 		return nil, fmt.Errorf("query: value %v is not a real", v)
 	case schema.TypeTimestamp:
 		switch x := v.(type) {
+		case time.Time:
+			return x.UTC().UnixMilli(), nil
 		case int64:
 			return x, nil
 		case float64:

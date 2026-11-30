@@ -146,6 +146,11 @@ func (t *Table) validate() error {
 		if f.JSONSchema != "" && !json.Valid([]byte(f.JSONSchema)) {
 			return fmt.Errorf("field %q: invalid json_schema", f.Name)
 		}
+		for action := range f.Permissions {
+			if action != "read" && action != "write" {
+				return fmt.Errorf("field %q: invalid permission %q", f.Name, action)
+			}
+		}
 		if f.Min != nil && f.Max != nil && *f.Min > *f.Max {
 			return fmt.Errorf("field %q: min cannot be greater than max", f.Name)
 		}

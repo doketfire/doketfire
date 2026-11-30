@@ -20,6 +20,11 @@ func augmentOpenAPI(doc []byte) []byte {
 			paths[path] = ops
 		}
 	}
+	for path, ops := range aggregateOpenAPIPaths() {
+		if _, exists := paths[path]; !exists {
+			paths[path] = ops
+		}
+	}
 
 	components, ok := root["components"].(map[string]any)
 	if !ok {
@@ -77,6 +82,19 @@ func authOpenAPIPaths() map[string]any {
 		},
 		"/api/auth/oauth/{provider}/callback": map[string]any{
 			"get": operation("completeOAuth", "Complete an OAuth flow", []string{"auth"}, ok),
+		},
+	}
+}
+
+func aggregateOpenAPIPaths() map[string]any {
+	ok := map[string]any{"200": map[string]any{"description": "OK"}}
+	secured := []map[string]any{{"bearerAuth": []any{}}, {"apiKeyAuth": []any{}}}
+	return map[string]any{
+		"/api/collections/{name}/records/count": map[string]any{
+			"get": securedOperation("countRecords", "Count visible records", []string{"records"}, ok, secured),
+		},
+		"/api/collections/{name}/records/aggregate": map[string]any{
+			"get": securedOperation("aggregateRecords", "Aggregate visible records", []string{"records"}, ok, secured),
 		},
 	}
 }

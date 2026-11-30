@@ -93,13 +93,22 @@ func normalizeOptions(opts Options) (Options, error) {
 // ListRequest is one page request. Filter uses the v1 filter language; Sort is
 // a single field with an optional "-" prefix; Fields is a comma-separated
 // projection.
+//
+// Policy is ANDed with Filter before compiling SQL; it is never applied after
+// pagination. Params supplies values referenced by Policy. FilterFields, when
+// non-nil, restricts which fields the caller may filter, sort and project by.
+// PolicyHash binds the cursor to the policy that produced it.
 type ListRequest struct {
-	Collection string
-	Filter     string
-	Sort       string
-	Fields     string
-	Cursor     string
-	Limit      int
+	Collection   string
+	Filter       string
+	Sort         string
+	Fields       string
+	Cursor       string
+	Limit        int
+	Policy       Expr
+	Params       map[string]any
+	FilterFields []string
+	PolicyHash   string
 }
 
 // Page is one page of records plus an opaque next cursor.
@@ -119,6 +128,9 @@ func (s *Service) List(ctx context.Context, req ListRequest) (Page, error) {
 	if err != nil {
 		return Page{}, apperr.E("query.list", apperr.CodeValidation, "invalid filter", err)
 	}
+	if err := ValidateFields(filter, req.FilterFields); err != nil {
+		return Page{}, apperr.E("query.list", apperr.CodeValidation, "filter is not allowed", err)
+	}
 	sorts, err := parseSort(req.Sort)
 	if err != nil {
 		return Page{}, apperr.E("query.list", apperr.CodeValidation, "invalid sort", err)
@@ -126,6 +138,10 @@ func (s *Service) List(ctx context.Context, req ListRequest) (Page, error) {
 	sorts, err = NormalizeSort(t, sorts)
 	if err != nil {
 		return Page{}, apperr.E("query.list", apperr.CodeValidation, "invalid sort", err)
+	}
+	if !fieldAllowed(sorts[0].Field, req.FilterFields) {
+		return Page{}, apperr.E("query.list", apperr.CodeValidation, "sort is not allowed", nil).
+			WithDetail("field", sorts[0].Field)
 	}
 	limit, err := s.limit(req.Limit)
 	if err != nil {
@@ -149,6 +165,7 @@ func (s *Service) List(ctx context.Context, req ListRequest) (Page, error) {
 		}
 		if decoded.Table != req.Collection ||
 			decoded.FilterHash != FilterHash(req.Filter) ||
+			decoded.PolicyHash != req.PolicyHash ||
 			decoded.SortField != sortField ||
 			decoded.Desc != sorts[0].Desc {
 			return Page{}, apperr.E("query.list", apperr.CodeValidation, "invalid cursor", ErrInvalidCursor)
@@ -162,11 +179,12 @@ func (s *Service) List(ctx context.Context, req ListRequest) (Page, error) {
 	}
 
 	plan, err := CompileList(t, ListOptions{
-		Filter:     filter,
+		Filter:     And(filter, req.Policy),
 		Sort:       sorts,
 		Limit:      limit,
 		Projection: projection,
 		Cursor:     cursor,
+		Params:     req.Params,
 	})
 	if err != nil {
 		return Page{}, apperr.E("query.list", apperr.CodeValidation, "invalid query", err)
@@ -204,6 +222,7 @@ func (s *Service) List(ctx context.Context, req ListRequest) (Page, error) {
 		next, err := s.cursors.Encode(Cursor{
 			Table:      req.Collection,
 			FilterHash: FilterHash(req.Filter),
+			PolicyHash: req.PolicyHash,
 			SortField:  sortField,
 			Desc:       sorts[0].Desc,
 			Values:     values,

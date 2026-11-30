@@ -28,16 +28,17 @@ type rawTable struct {
 }
 
 type rawField struct {
-	Type       string   `yaml:"type"`
-	Required   bool     `yaml:"required"`
-	Unique     bool     `yaml:"unique"`
-	Default    any      `yaml:"default"`
-	Min        *float64 `yaml:"min"`
-	Max        *float64 `yaml:"max"`
-	Pattern    string   `yaml:"pattern"`
-	Enum       []string `yaml:"enum"`
-	References string   `yaml:"references"`
-	JSONSchema string   `yaml:"json_schema"`
+	Type        string            `yaml:"type"`
+	Required    bool              `yaml:"required"`
+	Unique      bool              `yaml:"unique"`
+	Default     any               `yaml:"default"`
+	Min         *float64          `yaml:"min"`
+	Max         *float64          `yaml:"max"`
+	Pattern     string            `yaml:"pattern"`
+	Enum        []string          `yaml:"enum"`
+	Permissions map[string]string `yaml:"permissions"`
+	References  string            `yaml:"references"`
+	JSONSchema  string            `yaml:"json_schema"`
 }
 
 type rawIndex struct {
@@ -186,15 +187,16 @@ func orderedFieldNames(node *yaml.Node, fields map[string]rawField) []string {
 
 func (rf rawField) compile() (*Field, error) {
 	f := &Field{
-		Type:       FieldType(rf.Type),
-		Required:   rf.Required,
-		Unique:     rf.Unique,
-		Default:    rf.Default,
-		Min:        rf.Min,
-		Max:        rf.Max,
-		Pattern:    rf.Pattern,
-		Enum:       rf.Enum,
-		JSONSchema: rf.JSONSchema,
+		Type:        FieldType(rf.Type),
+		Required:    rf.Required,
+		Unique:      rf.Unique,
+		Default:     rf.Default,
+		Min:         rf.Min,
+		Max:         rf.Max,
+		Pattern:     rf.Pattern,
+		Enum:        rf.Enum,
+		JSONSchema:  rf.JSONSchema,
+		Permissions: rf.Permissions,
 	}
 	if rf.References != "" {
 		ref, err := parseReference(rf.References)

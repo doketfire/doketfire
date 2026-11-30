@@ -11,6 +11,7 @@ type Principal struct {
 	Role   string
 	Email  string
 	Scopes []string
+	Claims map[string]any
 }
 
 type contextKey struct{}
