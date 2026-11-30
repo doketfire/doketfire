@@ -61,6 +61,27 @@ func NewRuntime(ctx context.Context, db store.DB, sch *schema.Schema, cfg Config
 // Config returns the normalized runtime limits used by the SSE handler.
 func (rt *Runtime) Config() Config { return rt.cfg }
 
+// RuntimeStats combines hub counters with outbox lag and poller throughput.
+type RuntimeStats struct {
+	Stats     Stats
+	Lag       int64
+	Published uint64
+}
+
+// Stats returns a metrics snapshot. Lag is the number of retained outbox rows
+// the publisher has not consumed yet.
+func (rt *Runtime) Stats(ctx context.Context) (RuntimeStats, error) {
+	lag, err := rt.Publisher.Lag(ctx)
+	if err != nil {
+		return RuntimeStats{}, err
+	}
+	return RuntimeStats{
+		Stats:     rt.Hub.Stats(),
+		Lag:       lag,
+		Published: rt.Publisher.Published(),
+	}, nil
+}
+
 // Run starts the publisher and retention cleaner and blocks until ctx is done
 // or a worker fails. The first non-cancellation error is returned.
 func (rt *Runtime) Run(ctx context.Context) error {

@@ -103,6 +103,40 @@ func TestHubAuthorizesAndProjectsEvents(t *testing.T) {
 	}
 }
 
+func TestHubThousandConnectionsAndSlowClient(t *testing.T) {
+	const clients = 1000
+	hub := NewHub(8, 1)
+	for i := 0; i < clients; i++ {
+		c, err := hub.Connect(0)
+		if err != nil {
+			t.Fatalf("Connect %d: %v", i, err)
+		}
+		if err := hub.Subscribe(c.ID, authPrincipal(), []string{"posts"}); err != nil {
+			t.Fatalf("Subscribe %d: %v", i, err)
+		}
+	}
+	if got := hub.ClientCount(); got != clients {
+		t.Fatalf("client count = %d, want %d", got, clients)
+	}
+
+	ev := Event{Seq: 1, Collection: "posts", ID: "a", Action: "create", Record: map[string]any{"id": "a"}}
+	if delivered := hub.Publish([]Event{ev}); delivered != clients {
+		t.Fatalf("delivered = %d, want %d", delivered, clients)
+	}
+	ev.Seq = 2
+	if delivered := hub.Publish([]Event{ev}); delivered != 0 {
+		t.Fatalf("delivered to full buffers = %d, want 0", delivered)
+	}
+	if got := hub.ClientCount(); got != 0 {
+		t.Fatalf("client count after backpressure = %d, want 0", got)
+	}
+	stats := hub.Stats()
+	if stats.Clients != 0 || stats.Sequence != 2 || stats.Events != 2 ||
+		stats.Discards != clients || stats.EventsPerSecond <= 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
 func TestHubReplayQueuesUntilSubscribe(t *testing.T) {
 	hub := NewHub(8, 8)
 	client, err := hub.Connect(1)
