@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/doketfire/doketfire/internal/appv1"
-	"github.com/doketfire/doketfire/internal/authv1"
+	"github.com/doketfire/doketfire/internal/app"
+	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/config"
 	"github.com/doketfire/doketfire/internal/schema"
 	"github.com/doketfire/doketfire/internal/store/migrate"
@@ -88,7 +88,7 @@ func serveCommand(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	app, err := appv1.New(ctx, cfg, version)
+	app, err := app.New(ctx, cfg, version)
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func superuserCommand(args []string) error {
 			secret = s
 		}
 	}
-	svc, err := authv1.New(db, authv1.Config{
+	svc, err := auth.New(db, auth.Config{
 		Secret:   []byte(secret),
 		Issuer:   cfg.Auth.Issuer,
 		Audience: cfg.Auth.Audience,
