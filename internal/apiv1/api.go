@@ -18,6 +18,7 @@ import (
 
 	"github.com/doketfire/doketfire/internal/authn"
 	"github.com/doketfire/doketfire/internal/authv1"
+	"github.com/doketfire/doketfire/internal/filesv1"
 	"github.com/doketfire/doketfire/internal/policyv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
 	"github.com/doketfire/doketfire/internal/realtimev1"
@@ -52,6 +53,7 @@ type Deps struct {
 	// is enforced; production wiring must always supply it.
 	Policy   *policyv1.Engine
 	Realtime *realtimev1.Runtime
+	Files    *filesv1.Service
 	OpenAPI  []byte
 	Config   Config
 	Logger   *slog.Logger
@@ -65,6 +67,7 @@ type Server struct {
 	authService     *authv1.Service
 	policy          *policyv1.Engine
 	realtime        *realtimev1.Runtime
+	files           *filesv1.Service
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
@@ -101,6 +104,9 @@ func New(deps Deps) (http.Handler, error) {
 	if deps.Realtime != nil && deps.Policy == nil {
 		return nil, errors.New("apiv1: realtime requires a configured policy")
 	}
+	if deps.Files != nil && deps.Policy == nil {
+		return nil, errors.New("apiv1: files require a configured policy")
+	}
 
 	s := &Server{
 		schema:      deps.Schema,
@@ -109,6 +115,7 @@ func New(deps Deps) (http.Handler, error) {
 		authService: deps.AuthService,
 		policy:      deps.Policy,
 		realtime:    deps.Realtime,
+		files:       deps.Files,
 		openapi:     doc,
 		cfg:         cfg,
 		logger:      deps.Logger,
@@ -152,6 +159,12 @@ func New(deps Deps) (http.Handler, error) {
 		s.configureRealtime()
 		mux.HandleFunc("GET /api/realtime", s.handleRealtimeStream)
 		mux.HandleFunc("POST /api/realtime/subscriptions", s.handleRealtimeSubscribe)
+	}
+	if s.files != nil {
+		mux.HandleFunc("GET /api/collections/{name}/records/{id}/files", s.handleListFiles)
+		mux.HandleFunc("POST /api/collections/{name}/records/{id}/files", s.handleUploadFile)
+		mux.HandleFunc("GET /api/files/{id}", s.handleGetFile)
+		mux.HandleFunc("DELETE /api/files/{id}", s.handleDeleteFile)
 	}
 
 	return chain(mux,

@@ -49,8 +49,8 @@ func TestNewWiresV1Services(t *testing.T) {
 		`SELECT COUNT(*) FROM _dk_migrations`).Scan(&migrations); err != nil {
 		t.Fatalf("query migrations: %v", err)
 	}
-	if migrations != 2 {
-		t.Fatalf("applied migrations = %d, want 2", migrations)
+	if migrations != 3 {
+		t.Fatalf("applied migrations = %d, want 3", migrations)
 	}
 	var tables int
 	if err := app.DB.QueryRowContext(context.Background(),

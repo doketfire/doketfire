@@ -7,6 +7,7 @@ func SystemMigrations() []Migration {
 	return []Migration{
 		{Version: 1, Name: "auth_tables", SQL: authTablesSQL},
 		{Version: 2, Name: "realtime_outbox", SQL: realtimeOutboxSQL},
+		{Version: 3, Name: "file_metadata", SQL: fileMetadataSQL},
 	}
 }
 
@@ -71,3 +72,23 @@ const realtimeOutboxSQL = `CREATE TABLE IF NOT EXISTS _dk_changes (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS _dk_changes_created_at_idx ON _dk_changes (created_at);`
+
+// fileMetadataSQL owns the metadata index for files stored by the v1 file
+// service. Blob bytes live in the configured local or S3 backend; this table
+// is the transactional source of truth for lookup, quotas and checksums.
+const fileMetadataSQL = `CREATE TABLE IF NOT EXISTS _dk_files (
+	id            TEXT PRIMARY KEY,
+	collection    TEXT NOT NULL,
+	record_id     TEXT NOT NULL,
+	bucket        TEXT NOT NULL DEFAULT 'default',
+	name          TEXT NOT NULL,
+	original_name TEXT NOT NULL,
+	size          INTEGER NOT NULL CHECK (size >= 0),
+	content_type  TEXT NOT NULL,
+	checksum      TEXT NOT NULL,
+	uploaded_by   TEXT,
+	created_at    INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS _dk_files_owner_idx ON _dk_files (collection, record_id);
+CREATE INDEX IF NOT EXISTS _dk_files_bucket_idx ON _dk_files (bucket);`

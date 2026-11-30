@@ -29,6 +29,7 @@ import (
 	"github.com/doketfire/doketfire/internal/authv1"
 	"github.com/doketfire/doketfire/internal/config"
 	"github.com/doketfire/doketfire/internal/files"
+	"github.com/doketfire/doketfire/internal/filesv1"
 	"github.com/doketfire/doketfire/internal/policyv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
 	"github.com/doketfire/doketfire/internal/realtimev1"
@@ -44,7 +45,7 @@ type App struct {
 	Version string
 	Logger  *slog.Logger
 	DB      *sql.DB
-	Files   *files.Store
+	Files   *filesv1.Service
 	Handler http.Handler
 	HTTP    *http.Server
 
@@ -129,6 +130,19 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("realtime runtime: %w", err))
 	}
+	blobs, err := files.New(cfg.Storage.LocalDir, fileMaxSize(cfg))
+	if err != nil {
+		rt.Hub.Close()
+		return fail(fmt.Errorf("file store: %w", err))
+	}
+	fileSvc, err := filesv1.New(db, blobs, filesv1.Options{
+		DefaultMaxSize: fileMaxSize(cfg),
+		Buckets:        fileBuckets(cfg),
+	})
+	if err != nil {
+		rt.Hub.Close()
+		return fail(fmt.Errorf("file service: %w", err))
+	}
 	apiHandler, err := apiv1.New(apiv1.Deps{
 		Schema:      sch,
 		Query:       query,
@@ -136,6 +150,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		AuthService: authSvc,
 		Policy:      policy,
 		Realtime:    rt,
+		Files:       fileSvc,
 		OpenAPI:     document,
 		Config: apiv1.Config{
 			MaxBodyBytes:   1 << 20,
@@ -148,18 +163,12 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		return fail(fmt.Errorf("api: %w", err))
 	}
 
-	fileStore, err := files.New(cfg.Storage.LocalDir, fileMaxSize(cfg))
-	if err != nil {
-		rt.Hub.Close()
-		return fail(fmt.Errorf("file store: %w", err))
-	}
-
 	a := &App{
 		Config:  cfg,
 		Version: version,
 		Logger:  logger,
 		DB:      db,
-		Files:   fileStore,
+		Files:   fileSvc,
 		Handler: withUI(apiHandler),
 		runtime: rt,
 	}
@@ -303,6 +312,18 @@ func fileMaxSize(cfg config.Config) int64 {
 		}
 	}
 	return max
+}
+
+func fileBuckets(cfg config.Config) map[string]filesv1.Bucket {
+	buckets := make(map[string]filesv1.Bucket, len(cfg.Storage.Buckets)+1)
+	buckets["default"] = filesv1.Bucket{MaxSizeBytes: fileMaxSize(cfg)}
+	for name, bucket := range cfg.Storage.Buckets {
+		buckets[name] = filesv1.Bucket{
+			Public:       bucket.Public,
+			MaxSizeBytes: bucket.MaxSizeBytes,
+		}
+	}
+	return buckets
 }
 
 func realtimeConfig(cfg config.Config) realtimev1.Config {
