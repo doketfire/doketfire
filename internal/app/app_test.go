@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -80,6 +81,18 @@ func TestNewWiresV1Services(t *testing.T) {
 	}
 	if ct := res.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("UI content type = %q", ct)
+	}
+	assetPaths := regexp.MustCompile(`(?:src|href)="(/_/assets/[^"]+)"`).FindAllStringSubmatch(res.Body.String(), -1)
+	if len(assetPaths) == 0 {
+		t.Fatal("UI index does not reference any embedded assets")
+	}
+	for _, match := range assetPaths {
+		asset := match[1]
+		res = httptest.NewRecorder()
+		app.Handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, asset, nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("UI asset %s status = %d", asset, res.Code)
+		}
 	}
 }
 

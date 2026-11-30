@@ -89,7 +89,7 @@ describe('api', () => {
 
     setFetchImplementation(async (url, init) => {
       calls.push({ url, token: init.headers.Authorization })
-      if (url === '/api/admin/auth-refresh') {
+      if (url === '/api/auth/refresh') {
         refreshCalls++
         await new Promise((resolve) => setTimeout(resolve, 15))
         return jsonResponse(200, { token: 'new-token', refreshToken: 'refresh-token-2' })
