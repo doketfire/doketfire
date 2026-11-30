@@ -81,18 +81,18 @@ describe('api', () => {
     }
   })
 
-  it(' USA una sola renovación para varias respuestas 401 concurrentes', async () => {
+  it('USA una sola renovación para varias respuestas 401 concurrentes', async () => {
     saveSession({ token: 'old-token', refreshToken: 'refresh-token', email: 'admin@example.com' })
     const calls = []
     let refreshCalls = 0
     let protectedCallsCount = 0
 
     setFetchImplementation(async (url, init) => {
-      calls.push({ url, token: init.headers.Authorization })
-      if (url === '/api/admin/auth-refresh') {
+      calls.push({ url, token: init.headers.Authorization, body: init.body })
+      if (url === '/api/auth/refresh') {
         refreshCalls++
         await new Promise((resolve) => setTimeout(resolve, 15))
-        return jsonResponse(200, { token: 'new-token', refreshToken: 'refresh-token-2' })
+        return jsonResponse(200, { access_token: 'new-token', refresh_token: 'refresh-token-2' })
       }
       protectedCallsCount++
       if (protectedCallsCount <= 3) {
@@ -108,6 +108,7 @@ describe('api', () => {
     ])
 
     expect(refreshCalls).toBe(1)
+    expect(JSON.parse(calls.find((c) => c.url === '/api/auth/refresh').body)).toEqual({ refresh_token: 'refresh-token' })
     expect(results.every((r) => r.ok === true)).toBe(true)
     const protectedCalls = calls.filter((c) => c.url === '/api/protected')
     expect(protectedCalls).toHaveLength(6)
