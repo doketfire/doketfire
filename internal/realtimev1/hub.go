@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -63,6 +64,8 @@ type Hub struct {
 	projector  Projector
 	closed     bool
 	discards   uint64
+	events     uint64
+	started    time.Time
 }
 
 // NewHub creates a hub with bounded replay and client queues.
@@ -77,6 +80,7 @@ func NewHub(ringLimit, clientBuf int) *Hub {
 		clients:   make(map[string]*Client),
 		ringLimit: ringLimit,
 		clientBuf: clientBuf,
+		started:   time.Now(),
 	}
 }
 
@@ -204,6 +208,7 @@ func (h *Hub) Publish(events []Event) int {
 		return 0
 	}
 	delivered := 0
+	h.events += uint64(len(events))
 	for _, ev := range events {
 		if ev.Seq > h.seq {
 			h.seq = ev.Seq
@@ -325,17 +330,30 @@ func (h *Hub) ClientCount() int {
 }
 
 // Stats is a snapshot of hub counters used by tests and metrics.
+// EventsPerSecond is the average publication rate since startup.
 type Stats struct {
-	Clients  int
-	Sequence int64
-	Discards uint64
+	Clients         int
+	Sequence        int64
+	Events          uint64
+	EventsPerSecond float64
+	Discards        uint64
 }
 
 // Stats returns the current hub counters.
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return Stats{Clients: len(h.clients), Sequence: h.seq, Discards: h.discards}
+	elapsed := time.Since(h.started).Seconds()
+	if elapsed < 0.001 {
+		elapsed = 0.001
+	}
+	return Stats{
+		Clients:         len(h.clients),
+		Sequence:        h.seq,
+		Events:          h.events,
+		EventsPerSecond: float64(h.events) / elapsed,
+		Discards:        h.discards,
+	}
 }
 
 func parseSubscriptions(subs []string) (map[string]subscription, error) {

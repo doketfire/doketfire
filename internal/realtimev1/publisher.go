@@ -125,3 +125,25 @@ func (p *Publisher) Published() uint64 {
 	defer p.mu.Unlock()
 	return p.published
 }
+
+// Lag returns how many retained outbox events have not been consumed yet.
+// Outbox implementations that cannot report their latest sequence return zero.
+func (p *Publisher) Lag(ctx context.Context) (int64, error) {
+	latest, ok := p.outbox.(interface {
+		LatestSeq(context.Context) (int64, error)
+	})
+	if !ok {
+		return 0, nil
+	}
+	seq, err := latest.LatestSeq(ctx)
+	if err != nil {
+		return 0, err
+	}
+	p.mu.Lock()
+	consumed := p.seq
+	p.mu.Unlock()
+	if seq <= consumed {
+		return 0, nil
+	}
+	return seq - consumed, nil
+}
