@@ -139,7 +139,7 @@ func canonicalHashDoc(s *Schema) (hashDoc, error) {
 				Where:  idx.Where,
 			}
 			for _, f := range idx.Fields {
-				index.Fields = append(index.Fields, hashIndexField{Name: f.Name, Desc: f.Desc})
+				index.Fields = append(index.Fields, hashIndexField(f))
 			}
 			table.Indexes = append(table.Indexes, index)
 		}

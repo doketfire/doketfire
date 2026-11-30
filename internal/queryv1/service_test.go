@@ -285,12 +285,20 @@ func TestServiceListRejectsBadCursorAndInput(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 
-	tampered := page.NextCursor[:len(page.NextCursor)-1]
-	if strings.HasSuffix(tampered, "x") {
-		tampered += "y"
-	} else {
-		tampered += "x"
+	// Flip a payload character. Changing only the last base64 character is not
+	// enough: unused trailing bits decode to the same bytes, so the signature
+	// still matches and the cursor is accepted.
+	parts := strings.Split(page.NextCursor, ".")
+	if len(parts) != 2 {
+		t.Fatalf("cursor = %q, want two parts", page.NextCursor)
 	}
+	payload := []byte(parts[0])
+	if payload[0] == 'A' {
+		payload[0] = 'B'
+	} else {
+		payload[0] = 'A'
+	}
+	tampered := string(payload) + "." + parts[1]
 	_, err = svc.List(context.Background(), ListRequest{Collection: "items", Limit: 2, Cursor: tampered})
 	if !apperr.IsCode(err, apperr.CodeValidation) {
 		t.Fatalf("tampered cursor error = %v, want validation", err)
