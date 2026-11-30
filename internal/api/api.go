@@ -229,4 +229,3 @@ func RequestID(ctx context.Context) string {
 func PrincipalFrom(ctx context.Context) (Principal, bool) { return authn.FromContext(ctx) }
 
 func newRequestID() string { return ulid.Make().String() }
-
