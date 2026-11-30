@@ -51,6 +51,9 @@ type Field struct {
 	Enum       []string
 	Ref        *Ref
 	JSONSchema string
+	// Permissions holds optional field-level CEL rules keyed by "read" and
+	// "write". Missing rules inherit the collection permission.
+	Permissions map[string]string
 }
 
 // IndexField is one field in an index, optionally descending.

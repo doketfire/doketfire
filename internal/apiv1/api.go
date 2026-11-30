@@ -18,6 +18,7 @@ import (
 
 	"github.com/doketfire/doketfire/internal/authn"
 	"github.com/doketfire/doketfire/internal/authv1"
+	"github.com/doketfire/doketfire/internal/policyv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
 	"github.com/doketfire/doketfire/internal/schema"
 )
@@ -46,16 +47,21 @@ type Deps struct {
 	Query       *queryv1.Service
 	Auth        Authenticator
 	AuthService *authv1.Service
-	OpenAPI     []byte
-	Config      Config
-	Logger      *slog.Logger
+	// Policy enforces CEL deny-by-default authorization. When nil no policy
+	// is enforced; production wiring must always supply it.
+	Policy  *policyv1.Engine
+	OpenAPI []byte
+	Config  Config
+	Logger  *slog.Logger
 }
 
 // Server is the v1 HTTP API.
 type Server struct {
+	schema          *schema.Schema
 	query           *queryv1.Service
 	auth            Authenticator
 	authService     *authv1.Service
+	policy          *policyv1.Engine
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
@@ -90,9 +96,11 @@ func New(deps Deps) (http.Handler, error) {
 	doc = augmentOpenAPI(doc)
 
 	s := &Server{
+		schema:      deps.Schema,
 		query:       deps.Query,
 		auth:        deps.Auth,
 		authService: deps.AuthService,
+		policy:      deps.Policy,
 		openapi:     doc,
 		cfg:         cfg,
 		logger:      deps.Logger,
@@ -125,6 +133,8 @@ func New(deps Deps) (http.Handler, error) {
 	mux.HandleFunc("GET /api/auth/oauth/{provider}", s.handleOAuthStart)
 	mux.HandleFunc("GET /api/auth/oauth/{provider}/callback", s.handleOAuthCallback)
 	mux.HandleFunc("GET /api/collections/{name}/records", s.handleListRecords)
+	mux.HandleFunc("GET /api/collections/{name}/records/count", s.handleCountRecords)
+	mux.HandleFunc("GET /api/collections/{name}/records/aggregate", s.handleAggregateRecords)
 	mux.HandleFunc("POST /api/collections/{name}/records", s.handleCreateRecord)
 	mux.HandleFunc("POST /api/collections/{name}/records/batch", s.handleBatchRecords)
 	mux.HandleFunc("GET /api/collections/{name}/records/{id}", s.handleGetRecord)

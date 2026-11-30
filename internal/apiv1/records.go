@@ -10,38 +10,110 @@ import (
 
 	"github.com/doketfire/doketfire/internal/apperr"
 	"github.com/doketfire/doketfire/internal/queryv1"
+	"github.com/doketfire/doketfire/internal/schema"
 )
 
 func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
+	if err := rejectInclude(r); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
 	limit, err := intQuery(r, "limit", 0)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
+	collection := r.PathValue("name")
+	userFields := r.URL.Query().Get("fields")
+
+	var policyExpr queryv1.Expr
+	var filterFields []string
+	var policyHash string
+	if s.policy != nil {
+		t, ok := s.table(collection)
+		if !ok {
+			s.writeError(w, r, apperr.E("policy.list", apperr.CodeNotFound, "collection not found", nil))
+			return
+		}
+		listPolicy, err := s.policy.CompileList(t, s.principal(r))
+		if err != nil {
+			s.writeError(w, r, policyError("policy.list", err))
+			return
+		}
+		policyExpr = listPolicy.Filter
+		filterFields = listPolicy.FilterFields
+		policyHash = listPolicy.Hash
+	}
+
+	queryFields := userFields
+	if s.policy != nil {
+		// Fetch full rows; column rules are applied after policy evaluation.
+		queryFields = ""
+	}
 	page, err := s.query.List(r.Context(), queryv1.ListRequest{
-		Collection: r.PathValue("name"),
-		Filter:     r.URL.Query().Get("filter"),
-		Sort:       r.URL.Query().Get("sort"),
-		Fields:     r.URL.Query().Get("fields"),
-		Cursor:     r.URL.Query().Get("cursor"),
-		Limit:      limit,
+		Collection:   collection,
+		Filter:       r.URL.Query().Get("filter"),
+		Sort:         r.URL.Query().Get("sort"),
+		Fields:       queryFields,
+		Cursor:       r.URL.Query().Get("cursor"),
+		Limit:        limit,
+		Policy:       policyExpr,
+		FilterFields: filterFields,
+		PolicyHash:   policyHash,
 	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
+	if s.policy != nil {
+		t, _ := s.table(collection)
+		records, err := s.project(r, t, page.Records, userFields)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		page.Records = records
+	}
 	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleGetRecord(w http.ResponseWriter, r *http.Request) {
+	if err := rejectInclude(r); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	collection := r.PathValue("name")
+	userFields := r.URL.Query().Get("fields")
+	queryFields := userFields
+	if s.policy != nil {
+		queryFields = ""
+	}
 	rec, err := s.query.Get(r.Context(), queryv1.GetRequest{
-		Collection: r.PathValue("name"),
+		Collection: collection,
 		ID:         r.PathValue("id"),
-		Fields:     r.URL.Query().Get("fields"),
+		Fields:     queryFields,
 	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
+	}
+	if s.policy != nil {
+		t, _ := s.table(collection)
+		allowed, err := s.policy.CanRead(t, s.principal(r), rec)
+		if err != nil {
+			s.writeError(w, r, policyError("policy.read", err))
+			return
+		}
+		if !allowed {
+			// Do not reveal existence to unauthorized callers.
+			s.writeError(w, r, apperr.E("query.get", apperr.CodeNotFound, "record not found", nil))
+			return
+		}
+		rec, err = s.projectOne(r, t, rec, userFields)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, rec)
 }
@@ -55,13 +127,27 @@ func (s *Server) handleCreateRecord(w http.ResponseWriter, r *http.Request) {
 	if data == nil {
 		data = map[string]any{}
 	}
+	collection := r.PathValue("name")
+	var authorize queryv1.WriteAuthorizer
+	if s.policy != nil {
+		authorize = s.writeAuthorizer(schema.ActionCreate, collection, s.principal(r))
+	}
 	rec, err := s.query.Create(r.Context(), queryv1.CreateRequest{
-		Collection: r.PathValue("name"),
+		Collection: collection,
 		Data:       data,
+		Authorize:  authorize,
 	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
+	}
+	if s.policy != nil {
+		t, _ := s.table(collection)
+		rec, err = s.projectOne(r, t, rec, "")
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusCreated, rec)
 }
@@ -91,15 +177,29 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(data, "version")
 
+	collection := r.PathValue("name")
+	var authorize queryv1.WriteAuthorizer
+	if s.policy != nil {
+		authorize = s.writeAuthorizer(schema.ActionUpdate, collection, s.principal(r))
+	}
 	rec, err := s.query.Update(r.Context(), queryv1.UpdateRequest{
-		Collection: r.PathValue("name"),
+		Collection: collection,
 		ID:         r.PathValue("id"),
 		Data:       data,
 		Version:    expected,
+		Authorize:  authorize,
 	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
+	}
+	if s.policy != nil {
+		t, _ := s.table(collection)
+		rec, err = s.projectOne(r, t, rec, "")
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, rec)
 }
@@ -118,10 +218,16 @@ func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request) {
 		}
 		expected = &n
 	}
+	collection := r.PathValue("name")
+	var authorize queryv1.WriteAuthorizer
+	if s.policy != nil {
+		authorize = s.writeAuthorizer(schema.ActionDelete, collection, s.principal(r))
+	}
 	if err := s.query.Delete(r.Context(), queryv1.DeleteRequest{
-		Collection: r.PathValue("name"),
+		Collection: collection,
 		ID:         r.PathValue("id"),
 		Version:    expected,
+		Authorize:  authorize,
 	}); err != nil {
 		s.writeError(w, r, err)
 		return
@@ -153,11 +259,16 @@ func (s *Server) handleBatchRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	collection := r.PathValue("name")
+	principal := s.principal(r)
 	ops := make([]queryv1.Operation, 0, len(req.Operations))
 	for _, op := range req.Operations {
 		name := op.Collection
 		if name == "" {
 			name = collection
+		}
+		var authorize queryv1.WriteAuthorizer
+		if s.policy != nil {
+			authorize = s.writeAuthorizer(batchAction(op.Method), name, principal)
 		}
 		ops = append(ops, queryv1.Operation{
 			Method:     op.Method,
@@ -165,6 +276,7 @@ func (s *Server) handleBatchRecords(w http.ResponseWriter, r *http.Request) {
 			ID:         op.ID,
 			Data:       op.Record,
 			Version:    op.Version,
+			Authorize:  authorize,
 		})
 	}
 
@@ -172,6 +284,23 @@ func (s *Server) handleBatchRecords(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeError(w, r, err)
 		return
+	}
+	if s.policy != nil {
+		for i := range results {
+			if results[i].Record == nil {
+				continue
+			}
+			t, ok := s.table(results[i].Collection)
+			if !ok {
+				continue
+			}
+			projected, err := s.policy.Project(t, principal, results[i].Record)
+			if err != nil {
+				s.writeError(w, r, err)
+				return
+			}
+			results[i].Record = projected
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }

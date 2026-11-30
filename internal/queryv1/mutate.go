@@ -21,10 +21,17 @@ import (
 // MaxBatchOperations bounds the size of a batch request.
 const MaxBatchOperations = 100
 
+// WriteAuthorizer is invoked inside the write transaction. Returning an error
+// rolls the operation back. existing is nil for create; input is the caller
+// payload; record is the final written row (nil for delete).
+type WriteAuthorizer func(existing, input, record map[string]any) error
+
 // CreateRequest holds the data for one new record.
 type CreateRequest struct {
 	Collection string
 	Data       map[string]any
+	// Authorize is called inside the transaction before commit.
+	Authorize WriteAuthorizer
 }
 
 // UpdateRequest holds the data for one record update. A non-nil Version is
@@ -34,6 +41,8 @@ type UpdateRequest struct {
 	ID         string
 	Data       map[string]any
 	Version    *int64
+	// Authorize is called inside the transaction before commit.
+	Authorize WriteAuthorizer
 }
 
 // DeleteRequest identifies one record to delete. A non-nil Version is checked
@@ -42,6 +51,8 @@ type DeleteRequest struct {
 	Collection string
 	ID         string
 	Version    *int64
+	// Authorize is called inside the transaction before commit.
+	Authorize WriteAuthorizer
 }
 
 // Operation is one entry of a transactional batch. Method is POST, PATCH or
@@ -52,6 +63,8 @@ type Operation struct {
 	ID         string
 	Data       map[string]any
 	Version    *int64
+	// Authorize is called inside the transaction before commit.
+	Authorize WriteAuthorizer
 }
 
 // BatchResult describes the outcome of one batch operation.
@@ -117,7 +130,7 @@ func (s *Service) Batch(ctx context.Context, ops []Operation) ([]BatchResult, er
 		for i, op := range ops {
 			switch strings.ToUpper(strings.TrimSpace(op.Method)) {
 			case "POST":
-				rec, err := s.create(ctx, tx, CreateRequest{Collection: op.Collection, Data: op.Data})
+				rec, err := s.create(ctx, tx, CreateRequest{Collection: op.Collection, Data: op.Data, Authorize: op.Authorize})
 				if err != nil {
 					return fmt.Errorf("operation %d: %w", i, err)
 				}
@@ -127,7 +140,7 @@ func (s *Service) Batch(ctx context.Context, ops []Operation) ([]BatchResult, er
 				})
 			case "PATCH":
 				rec, err := s.update(ctx, tx, UpdateRequest{
-					Collection: op.Collection, ID: op.ID, Data: op.Data, Version: op.Version,
+					Collection: op.Collection, ID: op.ID, Data: op.Data, Version: op.Version, Authorize: op.Authorize,
 				})
 				if err != nil {
 					return fmt.Errorf("operation %d: %w", i, err)
@@ -138,7 +151,7 @@ func (s *Service) Batch(ctx context.Context, ops []Operation) ([]BatchResult, er
 				})
 			case "DELETE":
 				if err := s.del(ctx, tx, DeleteRequest{
-					Collection: op.Collection, ID: op.ID, Version: op.Version,
+					Collection: op.Collection, ID: op.ID, Version: op.Version, Authorize: op.Authorize,
 				}); err != nil {
 					return fmt.Errorf("operation %d: %w", i, err)
 				}
@@ -189,13 +202,30 @@ func (s *Service) create(ctx context.Context, exec sqlExecutor, req CreateReques
 	if _, err := exec.ExecContext(ctx, stmt, allArgs...); err != nil {
 		return nil, writeError("query.create", err)
 	}
-	return s.fetch(ctx, exec, t, id)
+	rec, err := s.fetch(ctx, exec, t, id)
+	if err != nil {
+		return nil, err
+	}
+	if req.Authorize != nil {
+		if err := req.Authorize(nil, req.Data, rec); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
 }
 
 func (s *Service) update(ctx context.Context, exec sqlExecutor, req UpdateRequest) (map[string]any, error) {
 	t, ok := s.schema.Table(req.Collection)
 	if !ok {
 		return nil, apperr.E("query.update", apperr.CodeNotFound, "collection not found", nil)
+	}
+	var existing map[string]any
+	if req.Authorize != nil {
+		var fetchErr error
+		existing, fetchErr = s.fetch(ctx, exec, t, req.ID)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
 	}
 	cols, args, err := prepareValues("query.update", t, req.Data, false)
 	if err != nil {
@@ -227,13 +257,34 @@ func (s *Service) update(ctx context.Context, exec sqlExecutor, req UpdateReques
 	if n == 0 {
 		return nil, s.missingOrStale(ctx, exec, "query.update", t, req.ID, req.Version)
 	}
-	return s.fetch(ctx, exec, t, req.ID)
+	rec, err := s.fetch(ctx, exec, t, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if req.Authorize != nil {
+		if err := req.Authorize(existing, req.Data, rec); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
 }
 
 func (s *Service) del(ctx context.Context, exec sqlExecutor, req DeleteRequest) error {
 	t, ok := s.schema.Table(req.Collection)
 	if !ok {
 		return apperr.E("query.delete", apperr.CodeNotFound, "collection not found", nil)
+	}
+
+	var existing map[string]any
+	if req.Authorize != nil {
+		var fetchErr error
+		existing, fetchErr = s.fetch(ctx, exec, t, req.ID)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		if err := req.Authorize(existing, nil, nil); err != nil {
+			return err
+		}
 	}
 
 	args := []any{req.ID}

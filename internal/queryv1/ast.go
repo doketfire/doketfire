@@ -22,6 +22,7 @@ const (
 	OpIn         Op = "in"
 	OpContains   Op = "contains"
 	OpStartsWith Op = "starts_with"
+	OpEndsWith   Op = "ends_with"
 	OpIsNull     Op = "is_null"
 	OpAnd        Op = "and"
 	OpOr         Op = "or"

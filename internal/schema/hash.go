@@ -32,17 +32,18 @@ type hashPermission struct {
 }
 
 type hashField struct {
-	Name       string    `json:"name"`
-	Type       FieldType `json:"type"`
-	Required   bool      `json:"required"`
-	Unique     bool      `json:"unique"`
-	Default    any       `json:"default"`
-	Min        *float64  `json:"min"`
-	Max        *float64  `json:"max"`
-	Pattern    string    `json:"pattern"`
-	Enum       []string  `json:"enum"`
-	Ref        *hashRef  `json:"ref"`
-	JSONSchema string    `json:"json_schema"`
+	Name        string           `json:"name"`
+	Type        FieldType        `json:"type"`
+	Required    bool             `json:"required"`
+	Unique      bool             `json:"unique"`
+	Default     any              `json:"default"`
+	Min         *float64         `json:"min"`
+	Max         *float64         `json:"max"`
+	Pattern     string           `json:"pattern"`
+	Enum        []string         `json:"enum"`
+	Ref         *hashRef         `json:"ref"`
+	JSONSchema  string           `json:"json_schema"`
+	Permissions []hashPermission `json:"permissions,omitempty"`
 }
 
 type hashRef struct {
@@ -121,6 +122,15 @@ func canonicalHashDoc(s *Schema) (hashDoc, error) {
 				JSONSchema: f.JSONSchema,
 			}
 			copy(field.Enum, f.Enum)
+			for action, expr := range f.Permissions {
+				field.Permissions = append(field.Permissions, hashPermission{
+					Action: action,
+					Expr:   expr,
+				})
+			}
+			sort.Slice(field.Permissions, func(a, b int) bool {
+				return field.Permissions[a].Action < field.Permissions[b].Action
+			})
 			if f.Ref != nil {
 				field.Ref = &hashRef{
 					Table:    f.Ref.Table,

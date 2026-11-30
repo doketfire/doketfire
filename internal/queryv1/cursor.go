@@ -27,6 +27,7 @@ const maxCursorTokenBytes = 8 * 1024
 type Cursor struct {
 	Table      string
 	FilterHash string
+	PolicyHash string
 	SortField  string
 	Desc       bool
 	Values     []any
@@ -87,6 +88,7 @@ type cursorPayload struct {
 	Version   int    `json:"v"`
 	Table     string `json:"t"`
 	Filter    string `json:"f"`
+	Policy    string `json:"p,omitempty"`
 	Sort      string `json:"s"`
 	Desc      bool   `json:"d"`
 	Values    []any  `json:"vals"`
@@ -134,6 +136,7 @@ func (c *CursorCodec) Encode(cur Cursor) (string, error) {
 		Version: 1,
 		Table:   cur.Table,
 		Filter:  cur.FilterHash,
+		Policy:  cur.PolicyHash,
 		Sort:    cur.SortField,
 		Desc:    cur.Desc,
 		Values:  cur.Values,
@@ -193,6 +196,7 @@ func (c *CursorCodec) Decode(token string) (Cursor, error) {
 	return Cursor{
 		Table:      payload.Table,
 		FilterHash: payload.Filter,
+		PolicyHash: payload.Policy,
 		SortField:  payload.Sort,
 		Desc:       payload.Desc,
 		Values:     payload.Values,
