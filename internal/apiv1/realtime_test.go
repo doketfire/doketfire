@@ -207,6 +207,121 @@ func TestRealtimeSSEStreamProjectsEvents(t *testing.T) {
 	}
 }
 
+func TestRealtimeSSEReplaysFromLastEventID(t *testing.T) {
+	user := authn.Principal{ID: "01JUSER0000000000000000001", Role: "user"}
+	cfg := realtimev1.DefaultConfig()
+	cfg.Heartbeat = time.Hour
+	env, _ := newRealtimeEnv(t, user, cfg)
+	ctx := context.Background()
+	now := time.Now().UTC().UnixMilli()
+	for _, id := range []string{ulid.Make().String(), ulid.Make().String()} {
+		_, err := env.db.ExecContext(ctx,
+			`INSERT INTO "posts" ("id","created_at","updated_at","version","title","author_id","secret")
+			 VALUES (?, ?, ?, 1, 'mine', ?, 'hidden')`, id, now, now, user.ID)
+		if err != nil {
+			t.Fatalf("insert post: %v", err)
+		}
+	}
+
+	srv := httptest.NewServer(env.handler)
+	defer srv.Close()
+	streamCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, srv.URL+"/api/realtime", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Last-Event-ID", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("open SSE: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("SSE status = %d", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	connect := readSSEFrame(t, reader)
+	if connect.event != "connect" {
+		t.Fatalf("first event = %q, want connect", connect.event)
+	}
+	var hello struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal([]byte(connect.data), &hello); err != nil {
+		t.Fatalf("decode connect: %v", err)
+	}
+	body := `{"client_id":"` + hello.ClientID + `","subscriptions":["posts"]}`
+	res, err := http.Post(srv.URL+"/api/realtime/subscriptions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		raw, _ := io.ReadAll(res.Body)
+		t.Fatalf("subscribe status = %d, body %s", res.StatusCode, raw)
+	}
+
+	frame := readSSEFrame(t, reader)
+	if frame.event != "change" || frame.id != "2" {
+		t.Fatalf("frame = (%q, %q), want (change, 2)", frame.event, frame.id)
+	}
+	var payload realtimev1.Event
+	if err := json.Unmarshal([]byte(frame.data), &payload); err != nil {
+		t.Fatalf("decode event: %v", err)
+	}
+	if payload.Seq != 2 || payload.Action != "create" {
+		t.Fatalf("replayed event = %+v", payload)
+	}
+	if _, ok := payload.Record["secret"]; ok {
+		t.Fatalf("replay leaked secret: %+v", payload.Record)
+	}
+}
+
+func TestRealtimeSSEReportsRetentionGap(t *testing.T) {
+	user := authn.Principal{ID: "01JUSER0000000000000000001", Role: "user"}
+	cfg := realtimev1.DefaultConfig()
+	cfg.Heartbeat = time.Hour
+	cfg.RetentionRows = 1
+	env, rt := newRealtimeEnv(t, user, cfg)
+	ctx := context.Background()
+	now := time.Now().UTC().UnixMilli()
+	for i := 0; i < 3; i++ {
+		id := ulid.Make().String()
+		_, err := env.db.ExecContext(ctx,
+			`INSERT INTO "posts" ("id","created_at","updated_at","version","title","author_id")
+			 VALUES (?, ?, ?, 1, 'mine', ?)`, id, now, now, user.ID)
+		if err != nil {
+			t.Fatalf("insert post: %v", err)
+		}
+	}
+	if _, err := rt.Retention.PurgeOnce(ctx); err != nil {
+		t.Fatalf("PurgeOnce: %v", err)
+	}
+
+	srv := httptest.NewServer(env.handler)
+	defer srv.Close()
+	streamCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, srv.URL+"/api/realtime", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Last-Event-ID", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("open SSE: %v", err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+	if frame := readSSEFrame(t, reader); frame.event != "connect" {
+		t.Fatalf("first event = %q, want connect", frame.event)
+	}
+	if frame := readSSEFrame(t, reader); frame.event != "gap" {
+		t.Fatalf("second event = %q, want gap", frame.event)
+	}
+}
+
 func TestRealtimeSSEHeartbeat(t *testing.T) {
 	user := authn.Principal{ID: "01JUSER0000000000000000001", Role: "user"}
 	cfg := realtimev1.DefaultConfig()

@@ -63,7 +63,24 @@ func (s *Server) handleRealtimeStream(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	if !provided {
+	var replay []realtimev1.Event
+	var gapEarliest int64
+	if provided {
+		earliest, err := s.realtime.Store.EarliestSeq(r.Context())
+		if err != nil {
+			s.writeError(w, r, apperrInternal("api.realtime", "check replay window", err))
+			return
+		}
+		if earliest > 0 && last < earliest-1 {
+			gapEarliest = earliest
+		}
+		events, err := s.realtime.Store.ChangesAfter(r.Context(), last, s.realtime.Config().BatchLimit)
+		if err != nil {
+			s.writeError(w, r, apperrInternal("api.realtime", "load replay events", err))
+			return
+		}
+		replay = events
+	} else {
 		last = s.realtime.Hub.Sequence()
 	}
 	client, err := s.realtime.Hub.Connect(last)
@@ -72,6 +89,12 @@ func (s *Server) handleRealtimeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.realtime.Hub.Unregister(client.ID)
+	if len(replay) > 0 {
+		if err := s.realtime.Hub.Replay(client.ID, replay); err != nil {
+			s.writeError(w, r, apperrInternal("api.realtime", "queue replay events", err))
+			return
+		}
+	}
 
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -83,6 +106,15 @@ func (s *Server) handleRealtimeStream(w http.ResponseWriter, r *http.Request) {
 
 	if err := writeSSE(w, rc, "connect", 0, map[string]any{"client_id": client.ID}); err != nil {
 		return
+	}
+	if gapEarliest > 0 {
+		notice := map[string]any{
+			"last_event_id":      last,
+			"earliest_available": gapEarliest,
+		}
+		if err := writeSSE(w, rc, "gap", 0, notice); err != nil {
+			return
+		}
 	}
 	heartbeat := time.NewTicker(s.realtime.Config().Heartbeat)
 	defer heartbeat.Stop()

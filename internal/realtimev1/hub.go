@@ -38,6 +38,7 @@ type Client struct {
 	subs      map[string]subscription
 	principal authn.Principal
 	last      int64
+	pending   []Event
 }
 
 // Events returns the delivery channel.
@@ -144,6 +145,12 @@ func (h *Hub) Subscribe(clientID string, principal authn.Principal, subscription
 	}
 	c.subs = subs
 	c.principal = principal
+	for _, ev := range c.pending {
+		if ev.Seq > c.last && !h.deliverLocked(c, ev) {
+			return nil
+		}
+	}
+	c.pending = nil
 	for _, ev := range h.ring {
 		if ev.Seq <= c.last {
 			continue
@@ -155,8 +162,9 @@ func (h *Hub) Subscribe(clientID string, principal authn.Principal, subscription
 	return nil
 }
 
-// Replay delivers already-retained events to one client. It does not add them
-// to the ring or move the hub sequence; duplicates are dropped by seq.
+// Replay queues already-retained events for one client. SSE clients subscribe
+// after opening the stream, so events are buffered until authorization context
+// is installed. Duplicates are dropped by seq when the queue is drained.
 func (h *Hub) Replay(clientID string, events []Event) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -165,9 +173,17 @@ func (h *Hub) Replay(clientID string, events []Event) error {
 		return ErrClientNotFound
 	}
 	for _, ev := range events {
-		if !h.deliverLocked(c, ev) {
-			return nil
+		if ev.Seq > c.last {
+			c.pending = append(c.pending, ev)
 		}
+	}
+	if len(c.subs) > 0 {
+		for _, ev := range c.pending {
+			if !h.deliverLocked(c, ev) {
+				return nil
+			}
+		}
+		c.pending = nil
 	}
 	return nil
 }
