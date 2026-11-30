@@ -58,9 +58,9 @@
   }
 
   async function checkSetup() {
-    const res = await retryNetwork(() => apiFetch('/api/admin/setup', { auth: false, timeoutMs: 8000 }))
-    const data = await parseApiResponse(res)
-    return Boolean(data?.configured)
+    const res = await retryNetwork(() => apiFetch('/api/health', { auth: false, timeoutMs: 8000 }))
+    await parseApiResponse(res)
+    return true
   }
 
   async function boot() {
@@ -70,8 +70,8 @@
       configured = await checkSetup()
       if (configured && hasSession()) {
         try {
-          const me = await retryNetwork(() => api('/api/admin/me', { key: 'boot-me' }), 2)
-          email = me?.email || getSession().email || 'superusuario'
+          const me = await retryNetwork(() => api('/api/auth/me', { key: 'boot-me' }), 2)
+          email = me?.user?.email || me?.email || me?.subject?.email || getSession().email || 'superusuario'
           setSessionEmail(email)
           authenticated = true
         } catch (error) {
@@ -102,8 +102,8 @@
 
   async function onAuthenticated(session) {
     saveSession(session)
-    const me = await api('/api/admin/me', { key: 'boot-me' })
-    email = me?.email || session?.record?.email || 'superusuario'
+    const me = await api('/api/auth/me', { key: 'boot-me' })
+    email = me?.user?.email || me?.email || me?.subject?.email || session?.record?.email || session?.email || 'superusuario'
     setSessionEmail(email)
     authenticated = true
     configured = true

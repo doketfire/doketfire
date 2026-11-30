@@ -111,10 +111,10 @@ async function doRefresh() {
   const timer = setTimeout(() => controller.abort(), 15000)
   let res
   try {
-    res = await fetchImpl('/api/admin/auth-refresh', {
+    res = await fetchImpl('/api/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({ refresh_token: refreshToken }),
       signal: controller.signal,
     })
   } catch (error) {
@@ -137,9 +137,9 @@ async function doRefresh() {
 
   const previous = getSession()
   saveSession({
-    token: data?.token || '',
-    refreshToken: data?.refreshToken || refreshToken,
-    email: previous.email || data?.record?.email || '',
+    token: data?.access_token || data?.token || '',
+    refreshToken: data?.refresh_token || data?.refreshToken || refreshToken,
+    email: previous.email || data?.user?.email || data?.record?.email || '',
   })
   if (!getSession().token) {
     throw new ApiError('El servidor no devolvió un token de acceso.', { code: 'invalid_session', status: 401 })

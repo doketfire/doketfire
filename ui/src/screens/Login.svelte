@@ -29,17 +29,23 @@
     busy = true
     try {
       if (isSetup) {
-        await api('/api/admin/setup', {
+        await api('/api/auth/register', {
           method: 'POST',
           auth: false,
           body: { email: email.trim(), password },
         })
       }
-      const session = await api('/api/admin/auth-with-password', {
+      const raw = await api('/api/auth/login', {
         method: 'POST',
         auth: false,
         body: { email: email.trim(), password },
       })
+      const session = {
+        token: raw?.tokens?.access_token ?? raw?.token ?? '',
+        refreshToken: raw?.tokens?.refresh_token ?? raw?.refreshToken ?? raw?.refresh ?? '',
+        email: email.trim(),
+        record: raw?.user ?? raw?.record ?? null,
+      }
       password = ''
       await onSuccess?.(session)
     } catch (err) {
