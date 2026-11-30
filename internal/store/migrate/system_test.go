@@ -23,7 +23,7 @@ func TestSystemMigrationsApplyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
-	if len(first) != 2 || first[0].Version != 1 || first[1].Version != 2 {
+	if len(first) != 3 || first[0].Version != 1 || first[1].Version != 2 || first[2].Version != 3 {
 		t.Fatalf("applied = %+v", first)
 	}
 	second, err := Apply(ctx, db, SystemMigrations())
@@ -34,7 +34,7 @@ func TestSystemMigrationsApplyOnce(t *testing.T) {
 		t.Fatalf("second applied = %+v, want none", second)
 	}
 
-	for _, table := range []string{"_dk_users", "_dk_sessions", "_dk_api_keys", "_dk_audit", "_dk_changes"} {
+	for _, table := range []string{"_dk_users", "_dk_sessions", "_dk_api_keys", "_dk_audit", "_dk_changes", "_dk_files"} {
 		var name string
 		if err := db.QueryRowContext(ctx,
 			`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
