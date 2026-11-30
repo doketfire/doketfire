@@ -173,6 +173,56 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*AuthResul
 	return &AuthResult{User: user, Tokens: tokens}, nil
 }
 
+// CreateUser creates a password user with an explicit role. It is used by the
+// bootstrap CLI to provision the first administrator; it never issues tokens.
+func (s *Service) CreateUser(ctx context.Context, email, password, role string) (*User, error) {
+	email, err := normalizeEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidatePassword(password); err != nil {
+		return nil, apperr.E("auth.create_user", apperr.CodeValidation, err.Error(), err).
+			WithDetail("field", "password")
+	}
+	role = strings.TrimSpace(role)
+	if role == "" {
+		role = "user"
+	}
+	hash, err := HashPassword(password, s.cfg.Argon2)
+	if err != nil {
+		return nil, fmt.Errorf("auth: hash password: %w", err)
+	}
+	ms := s.now().UnixMilli()
+	user := User{
+		ID:           ulid.Make().String(),
+		Email:        email,
+		Role:         role,
+		Verified:     true,
+		CreatedAt:    ms,
+		UpdatedAt:    ms,
+		Version:      1,
+		passwordHash: hash,
+	}
+	err = store.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO _dk_users (id, email, password_hash, role, verified, created_at, updated_at, version)
+			VALUES (?, ?, ?, ?, 1, ?, ?, 1)`,
+			user.ID, user.Email, user.passwordHash, user.Role, user.CreatedAt, user.UpdatedAt,
+		); err != nil {
+			if isConflict(err) {
+				return apperr.E("auth.create_user", apperr.CodeConflict, "email is already registered", err).
+					WithDetail("field", "email")
+			}
+			return fmt.Errorf("auth: insert user: %w", err)
+		}
+		return s.insertAudit(ctx, tx, user.ID, "user.create", user.ID, map[string]any{"email": email, "role": role})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
 // Login verifies a password and issues a new token pair.
 func (s *Service) Login(ctx context.Context, req LoginRequest) (*AuthResult, error) {
 	email, err := normalizeEmail(req.Email)

@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/doketfire/doketfire/internal/collections"
+	"github.com/oklog/ulid/v2"
 )
 
 var (
@@ -61,7 +61,10 @@ func (s *Store) Root() string { return s.root }
 // MaxSize returns the configured per-file limit.
 func (s *Store) MaxSize() int64 { return s.maxSize }
 
-var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var (
+	unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	validName   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+)
 
 // SanitizeName converts a client filename into a safe base name.
 func SanitizeName(name string) (string, error) {
@@ -217,7 +220,7 @@ func (s *Store) DeleteDocument(collection, docID string) error {
 
 // DeleteCollection removes every file belonging to a collection.
 func (s *Store) DeleteCollection(collection string) error {
-	if !collections.ValidName(collection) {
+	if !validCollection(collection) {
 		return ErrInvalidPath
 	}
 	dir := filepath.Join(s.root, collection)
@@ -231,10 +234,10 @@ func (s *Store) DeleteCollection(collection string) error {
 }
 
 func (s *Store) docDir(collection, docID string) (string, error) {
-	if !collections.ValidName(collection) {
+	if !validCollection(collection) {
 		return "", ErrInvalidPath
 	}
-	if !collections.ValidID(docID) {
+	if !validDocument(docID) {
 		return "", ErrInvalidPath
 	}
 	dir := filepath.Join(s.root, collection, docID)
@@ -258,4 +261,16 @@ func within(root, path string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func validCollection(name string) bool {
+	return validName.MatchString(name)
+}
+
+func validDocument(id string) bool {
+	if len(id) != 26 {
+		return false
+	}
+	_, err := ulid.ParseStrict(id)
+	return err == nil
 }
