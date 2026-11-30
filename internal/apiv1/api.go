@@ -20,6 +20,7 @@ import (
 	"github.com/doketfire/doketfire/internal/authv1"
 	"github.com/doketfire/doketfire/internal/policyv1"
 	"github.com/doketfire/doketfire/internal/queryv1"
+	"github.com/doketfire/doketfire/internal/realtimev1"
 	"github.com/doketfire/doketfire/internal/schema"
 )
 
@@ -49,10 +50,11 @@ type Deps struct {
 	AuthService *authv1.Service
 	// Policy enforces CEL deny-by-default authorization. When nil no policy
 	// is enforced; production wiring must always supply it.
-	Policy  *policyv1.Engine
-	OpenAPI []byte
-	Config  Config
-	Logger  *slog.Logger
+	Policy   *policyv1.Engine
+	Realtime *realtimev1.Runtime
+	OpenAPI  []byte
+	Config   Config
+	Logger   *slog.Logger
 }
 
 // Server is the v1 HTTP API.
@@ -62,6 +64,7 @@ type Server struct {
 	auth            Authenticator
 	authService     *authv1.Service
 	policy          *policyv1.Engine
+	realtime        *realtimev1.Runtime
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
@@ -95,12 +98,17 @@ func New(deps Deps) (http.Handler, error) {
 
 	doc = augmentOpenAPI(doc)
 
+	if deps.Realtime != nil && deps.Policy == nil {
+		return nil, errors.New("apiv1: realtime requires a configured policy")
+	}
+
 	s := &Server{
 		schema:      deps.Schema,
 		query:       deps.Query,
 		auth:        deps.Auth,
 		authService: deps.AuthService,
 		policy:      deps.Policy,
+		realtime:    deps.Realtime,
 		openapi:     doc,
 		cfg:         cfg,
 		logger:      deps.Logger,
@@ -140,6 +148,11 @@ func New(deps Deps) (http.Handler, error) {
 	mux.HandleFunc("GET /api/collections/{name}/records/{id}", s.handleGetRecord)
 	mux.HandleFunc("PATCH /api/collections/{name}/records/{id}", s.handleUpdateRecord)
 	mux.HandleFunc("DELETE /api/collections/{name}/records/{id}", s.handleDeleteRecord)
+	if s.realtime != nil {
+		s.configureRealtime()
+		mux.HandleFunc("GET /api/realtime", s.handleRealtimeStream)
+		mux.HandleFunc("POST /api/realtime/subscriptions", s.handleRealtimeSubscribe)
+	}
 
 	return chain(mux,
 		s.recoverer,

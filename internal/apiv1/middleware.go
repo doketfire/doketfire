@@ -91,7 +91,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, X-Request-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, Last-Event-ID, X-Request-ID")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -114,7 +114,7 @@ func (s *Server) originAllowed(origin string) bool {
 // added in DK-060..DK-064.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth == nil || isPublicPath(r.URL.Path) {
+		if s.auth == nil || isPublicRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -126,6 +126,16 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		ctx := authn.WithPrincipal(r.Context(), principal)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// isPublicRequest lists routes reachable without credentials. The SSE stream
+// is public because EventSource cannot send Authorization headers; its data
+// stays empty until an authenticated POST installs subscriptions.
+func isPublicRequest(r *http.Request) bool {
+	if r.Method == http.MethodGet && r.URL.Path == "/api/realtime" {
+		return true
+	}
+	return isPublicPath(r.URL.Path)
 }
 
 // isPublicPath lists routes that must be reachable without credentials.

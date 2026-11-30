@@ -25,6 +25,11 @@ func augmentOpenAPI(doc []byte) []byte {
 			paths[path] = ops
 		}
 	}
+	for path, ops := range realtimeOpenAPIPaths() {
+		if _, exists := paths[path]; !exists {
+			paths[path] = ops
+		}
+	}
 
 	components, ok := root["components"].(map[string]any)
 	if !ok {
@@ -95,6 +100,29 @@ func aggregateOpenAPIPaths() map[string]any {
 		},
 		"/api/collections/{name}/records/aggregate": map[string]any{
 			"get": securedOperation("aggregateRecords", "Aggregate visible records", []string{"records"}, ok, secured),
+		},
+	}
+}
+
+func realtimeOpenAPIPaths() map[string]any {
+	ok := map[string]any{"200": map[string]any{"description": "SSE stream started"}}
+	noContent := map[string]any{"204": map[string]any{"description": "Subscriptions installed"}}
+	secured := []map[string]any{{"bearerAuth": []any{}}, {"apiKeyAuth": []any{}}}
+	return map[string]any{
+		"/api/realtime": map[string]any{
+			"get": map[string]any{
+				"operationId": "realtimeStream",
+				"summary":     "Open an SSE stream; resume with Last-Event-ID",
+				"tags":        []string{"realtime"},
+				"parameters": []any{map[string]any{
+					"name": "Last-Event-ID", "in": "header", "required": false,
+					"schema": map[string]any{"type": "string"},
+				}},
+				"responses": ok,
+			},
+		},
+		"/api/realtime/subscriptions": map[string]any{
+			"post": securedOperation("realtimeSubscribe", "Install realtime subscriptions", []string{"realtime"}, noContent, secured),
 		},
 	}
 }
