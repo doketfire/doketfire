@@ -103,6 +103,43 @@ func TestHubAuthorizesAndProjectsEvents(t *testing.T) {
 	}
 }
 
+func TestHubReplayQueuesUntilSubscribe(t *testing.T) {
+	hub := NewHub(8, 8)
+	client, err := hub.Connect(1)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer hub.Unregister(client.ID)
+	ev := Event{
+		Seq: 2, Collection: "posts", ID: "a", Action: "create",
+		Record: map[string]any{"id": "a", "title": "replayed"},
+	}
+	if err := hub.Replay(client.ID, []Event{ev, ev}); err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	select {
+	case got := <-client.Events():
+		t.Fatalf("event delivered before Subscribe: %+v", got)
+	default:
+	}
+	if err := hub.Subscribe(client.ID, authPrincipal(), []string{"posts"}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	select {
+	case got := <-client.Events():
+		if got.Seq != 2 || got.Record["title"] != "replayed" {
+			t.Fatalf("replayed event = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for replayed event")
+	}
+	select {
+	case got := <-client.Events():
+		t.Fatalf("duplicate replay delivered: %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 func TestParseSubscriptionsValidation(t *testing.T) {
 	validID := ulid.Make().String()
 	for _, raw := range []string{"posts", "posts/" + validID} {
