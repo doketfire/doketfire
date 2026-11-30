@@ -138,6 +138,7 @@ func New(deps Deps) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPI)
+	mux.HandleFunc("GET /api/admin/collections", s.handleAdminCollections)
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
@@ -186,6 +187,21 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(s.openapi)
 }
 
+func (s *Server) handleAdminCollections(w http.ResponseWriter, r *http.Request) {
+	items := make([]map[string]any, 0, len(s.schema.Tables))
+	for _, t := range s.schema.Tables {
+		var documentCount int64
+		if n, err := s.query.Count(r.Context(), query.CountRequest{Collection: t.Name}); err == nil {
+			documentCount = n
+		}
+		items = append(items, map[string]any{
+			"name":          t.Name,
+			"documentCount": documentCount,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 type middleware func(http.Handler) http.Handler
 
 func chain(h http.Handler, mws ...middleware) http.Handler {
@@ -213,3 +229,4 @@ func RequestID(ctx context.Context) string {
 func PrincipalFrom(ctx context.Context) (Principal, bool) { return authn.FromContext(ctx) }
 
 func newRequestID() string { return ulid.Make().String() }
+
