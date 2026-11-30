@@ -24,6 +24,7 @@ type Config struct {
 	Auth          AuthConfig          `yaml:"auth"`
 	Storage       StorageConfig       `yaml:"storage"`
 	Query         QueryConfig         `yaml:"query"`
+	Realtime      RealtimeConfig      `yaml:"realtime"`
 	Observability ObservabilityConfig `yaml:"observability"`
 }
 
@@ -93,6 +94,18 @@ type QueryConfig struct {
 	Timeout      time.Duration `yaml:"timeout"`
 }
 
+// RealtimeConfig bounds the outbox poller, SSE buffers and retention window.
+type RealtimeConfig struct {
+	PollInterval    time.Duration `yaml:"poll_interval"`
+	BatchLimit      int           `yaml:"batch_limit"`
+	Heartbeat       time.Duration `yaml:"heartbeat"`
+	Buffer          int           `yaml:"buffer"`
+	Ring            int           `yaml:"ring"`
+	CleanupInterval time.Duration `yaml:"cleanup_interval"`
+	RetentionDays   int           `yaml:"retention_days"`
+	RetentionRows   int           `yaml:"retention_rows"`
+}
+
 // ObservabilityConfig configures logging and metrics exposure.
 type ObservabilityConfig struct {
 	LogLevel string `yaml:"log_level"` // debug | info | warn | error
@@ -131,6 +144,16 @@ func Default() Config {
 			MaxLimit:     500,
 			MaxSortDocs:  10000,
 			Timeout:      5 * time.Second,
+		},
+		Realtime: RealtimeConfig{
+			PollInterval:    200 * time.Millisecond,
+			BatchLimit:      500,
+			Heartbeat:       15 * time.Second,
+			Buffer:          256,
+			Ring:            1024,
+			CleanupInterval: time.Hour,
+			RetentionDays:   7,
+			RetentionRows:   10000,
 		},
 		Observability: ObservabilityConfig{
 			LogLevel: "info",
@@ -304,6 +327,30 @@ func applyEnv(cfg *Config) error {
 	if err := applyDurationEnv(&cfg.Query.Timeout, "DOKET_QUERY_TIMEOUT"); err != nil {
 		return err
 	}
+	if err := applyDurationEnv(&cfg.Realtime.PollInterval, "DOKET_REALTIME_POLL_INTERVAL"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.Realtime.BatchLimit, "DOKET_REALTIME_BATCH_LIMIT"); err != nil {
+		return err
+	}
+	if err := applyDurationEnv(&cfg.Realtime.Heartbeat, "DOKET_REALTIME_HEARTBEAT"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.Realtime.Buffer, "DOKET_REALTIME_BUFFER"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.Realtime.Ring, "DOKET_REALTIME_RING"); err != nil {
+		return err
+	}
+	if err := applyDurationEnv(&cfg.Realtime.CleanupInterval, "DOKET_REALTIME_CLEANUP_INTERVAL"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.Realtime.RetentionDays, "DOKET_REALTIME_RETENTION_DAYS"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.Realtime.RetentionRows, "DOKET_REALTIME_RETENTION_ROWS"); err != nil {
+		return err
+	}
 	if v, ok := lookupEnv("DOKET_LOG_LEVEL", "DOCPOCKET_LOG_LEVEL"); ok {
 		cfg.Observability.LogLevel = v
 	}
@@ -446,6 +493,31 @@ func (c Config) Validate() error {
 	}
 	if c.Query.Timeout <= 0 {
 		return errors.New("config: query.timeout must be positive")
+	}
+
+	if c.Realtime.PollInterval <= 0 {
+		return errors.New("config: realtime.poll_interval must be positive")
+	}
+	if c.Realtime.BatchLimit < 1 || c.Realtime.BatchLimit > 1000 {
+		return errors.New("config: realtime.batch_limit must be between 1 and 1000")
+	}
+	if c.Realtime.Heartbeat <= 0 {
+		return errors.New("config: realtime.heartbeat must be positive")
+	}
+	if c.Realtime.Buffer < 1 {
+		return errors.New("config: realtime.buffer must be >= 1")
+	}
+	if c.Realtime.Ring < 1 {
+		return errors.New("config: realtime.ring must be >= 1")
+	}
+	if c.Realtime.CleanupInterval <= 0 {
+		return errors.New("config: realtime.cleanup_interval must be positive")
+	}
+	if c.Realtime.RetentionDays < 1 {
+		return errors.New("config: realtime.retention_days must be >= 1")
+	}
+	if c.Realtime.RetentionRows < 1 {
+		return errors.New("config: realtime.retention_rows must be >= 1")
 	}
 
 	switch c.Observability.LogLevel {

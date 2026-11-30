@@ -25,6 +25,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Query.DefaultLimit != 50 || cfg.Query.MaxLimit != 500 {
 		t.Fatalf("Query = %+v", cfg.Query)
 	}
+	if cfg.Realtime.PollInterval != 200*time.Millisecond || cfg.Realtime.BatchLimit != 500 ||
+		cfg.Realtime.Heartbeat != 15*time.Second || cfg.Realtime.Buffer != 256 ||
+		cfg.Realtime.RetentionDays != 7 || cfg.Realtime.RetentionRows != 10000 {
+		t.Fatalf("Realtime = %+v", cfg.Realtime)
+	}
 }
 
 func TestLoadYAMLAndEnvOverrides(t *testing.T) {
@@ -47,6 +52,12 @@ query:
   default_limit: 25
   max_limit: 250
   timeout: 3s
+realtime:
+  poll_interval: 150ms
+  batch_limit: 50
+  heartbeat: 10s
+  retention_days: 3
+  retention_rows: 500
 observability:
   log_level: warn
   metrics: false
@@ -58,6 +69,8 @@ observability:
 	t.Setenv("DOKET_HTTP", "127.0.0.1:8123")
 	t.Setenv("DOKET_CORS", "https://a.test, https://b.test")
 	t.Setenv("DOKET_DB_MAX_OPEN_CONNS", "12")
+	t.Setenv("DOKET_REALTIME_BATCH_LIMIT", "75")
+	t.Setenv("DOKET_REALTIME_POLL_INTERVAL", "250ms")
 	t.Setenv("DOKET_METRICS", "true")
 
 	cfg, err := Load(path)
@@ -75,6 +88,11 @@ observability:
 	}
 	if cfg.Database.MaxOpenConns != 12 || cfg.Database.Synchronous != "FULL" || cfg.Database.BusyTimeout != 8*time.Second {
 		t.Fatalf("Database = %+v", cfg.Database)
+	}
+	if cfg.Realtime.BatchLimit != 75 || cfg.Realtime.PollInterval != 250*time.Millisecond ||
+		cfg.Realtime.Heartbeat != 10*time.Second || cfg.Realtime.RetentionDays != 3 ||
+		cfg.Realtime.RetentionRows != 500 {
+		t.Fatalf("Realtime = %+v", cfg.Realtime)
 	}
 	if !cfg.Observability.Metrics || cfg.Observability.LogLevel != "warn" {
 		t.Fatalf("Observability = %+v", cfg.Observability)
@@ -128,6 +146,14 @@ func TestValidateErrors(t *testing.T) {
 		{"bad sync", func(c *Config) { c.Database.Synchronous = "OFF" }, "synchronous"},
 		{"limit inversion", func(c *Config) { c.Query.DefaultLimit = 600; c.Query.MaxLimit = 500 }, "default_limit"},
 		{"bad refresh ttl", func(c *Config) { c.Auth.RefreshTTL = time.Minute }, "refresh_ttl"},
+		{"bad poll interval", func(c *Config) { c.Realtime.PollInterval = 0 }, "poll_interval"},
+		{"bad batch limit", func(c *Config) { c.Realtime.BatchLimit = 1001 }, "batch_limit"},
+		{"bad heartbeat", func(c *Config) { c.Realtime.Heartbeat = 0 }, "heartbeat"},
+		{"bad buffer", func(c *Config) { c.Realtime.Buffer = 0 }, "buffer"},
+		{"bad ring", func(c *Config) { c.Realtime.Ring = 0 }, "ring"},
+		{"bad cleanup interval", func(c *Config) { c.Realtime.CleanupInterval = 0 }, "cleanup_interval"},
+		{"bad retention days", func(c *Config) { c.Realtime.RetentionDays = 0 }, "retention_days"},
+		{"bad retention rows", func(c *Config) { c.Realtime.RetentionRows = 0 }, "retention_rows"},
 		{"bad log level", func(c *Config) { c.Observability.LogLevel = "trace" }, "log_level"},
 		{"negative bucket size", func(c *Config) {
 			c.Storage.Buckets = map[string]BucketConfig{"avatars": {MaxSizeBytes: -1}}
