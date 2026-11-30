@@ -29,8 +29,63 @@ func Build(s *Schema) ([]string, error) {
 		for _, idx := range t.Indexes {
 			out = append(out, createIndex(t, idx))
 		}
+		out = append(out, realtimeTriggers(t)...)
 	}
 	return out, nil
+}
+
+// RealtimeTriggerNames returns the deterministic outbox trigger names for a
+// table. Non-realtime tables have none.
+func RealtimeTriggerNames(t *Table) []string {
+	if t == nil || !t.Realtime {
+		return nil
+	}
+	return []string{
+		t.Name + "_dk_changes_ai",
+		t.Name + "_dk_changes_au",
+		t.Name + "_dk_changes_ad",
+	}
+}
+
+func realtimeTriggers(t *Table) []string {
+	names := RealtimeTriggerNames(t)
+	if len(names) == 0 {
+		return nil
+	}
+	columns := []string{"id", "created_at", "updated_at", "version"}
+	for _, f := range t.Fields {
+		columns = append(columns, f.Name)
+	}
+	return []string{
+		changeTrigger(t, names[0], "AFTER INSERT", "NEW", "ai", "create", columns),
+		changeTrigger(t, names[1], "AFTER UPDATE", "NEW", "au", "update", columns),
+		changeTrigger(t, names[2], "AFTER DELETE", "OLD", "ad", "delete", columns),
+	}
+}
+
+// changeTrigger writes the full row to _dk_changes in the same transaction as
+// the collection write. JSON values are embedded as JSON; BLOB values are
+// hex-encoded because SQLite's json_object cannot represent binary values.
+func changeTrigger(t *Table, name, timing, alias, suffix, action string, columns []string) string {
+	args := make([]string, 0, 2*len(columns))
+	for _, col := range columns {
+		expr := alias + "." + QuoteIdent(col)
+		if f, ok := t.Field(col); ok {
+			switch f.Type {
+			case TypeJSON:
+				expr = "json(" + expr + ")"
+			case TypeBlob:
+				expr = "hex(" + expr + ")"
+			}
+		}
+		args = append(args, quoteString(col)+", "+expr)
+	}
+	return fmt.Sprintf(`CREATE TRIGGER %s %s ON %s BEGIN
+  INSERT INTO "_dk_changes" ("collection", "record_id", "action", "payload", "created_at")
+  VALUES (%s, %s."id", %s, json_object(%s), CAST(unixepoch('subsec') * 1000 AS INTEGER));
+END;`,
+		QuoteIdent(name), timing, QuoteIdent(t.Name),
+		quoteString(t.Name), alias, quoteString(action), strings.Join(args, ", "))
 }
 
 func createTable(t *Table) (string, error) {

@@ -38,7 +38,7 @@ func TestApplySchemaCreatesEverythingAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplySchema: %v", err)
 	}
-	wantCreated := 7 // 3 tables + 4 indexes in the blog fixture
+	wantCreated := 10 // 3 tables + 4 indexes + 3 realtime triggers in the blog fixture
 	if len(result.Created) != wantCreated {
 		t.Fatalf("created %d objects, want %d: %v", len(result.Created), wantCreated, result.Created)
 	}

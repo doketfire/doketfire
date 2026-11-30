@@ -90,7 +90,7 @@ func WriteSchemaState(ctx context.Context, db DB, state SchemaState) error {
 
 // expectedObjects pairs each IR-derived object with its generated statement.
 // schema.Build emits, for every table, the CREATE TABLE followed by its
-// indexes in order.
+// indexes and, for realtime tables, its outbox triggers in order.
 func expectedObjects(sch *schema.Schema, stmts []string) ([]dbObject, error) {
 	var out []dbObject
 	i := 0
@@ -99,6 +99,10 @@ func expectedObjects(sch *schema.Schema, stmts []string) ([]dbObject, error) {
 		i++
 		for _, idx := range t.Indexes {
 			out = append(out, dbObject{kind: "index", name: idx.Name, sql: stmts[i]})
+			i++
+		}
+		for _, name := range schema.RealtimeTriggerNames(t) {
+			out = append(out, dbObject{kind: "trigger", name: name, sql: stmts[i]})
 			i++
 		}
 	}
@@ -110,7 +114,7 @@ func expectedObjects(sch *schema.Schema, stmts []string) ([]dbObject, error) {
 
 func loadObjects(ctx context.Context, db DB) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx,
-		`SELECT name, sql FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite_%'`)
+		`SELECT name, sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read sqlite_master: %w", err)
 	}
@@ -255,6 +259,10 @@ func isSystemObject(name string) bool {
 }
 
 func normalizeSQL(s string) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
-	return strings.TrimSpace(strings.TrimSuffix(s, ";"))
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.TrimSpace(s)
+	for strings.HasSuffix(s, ";") {
+		s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
+	}
+	return s
 }

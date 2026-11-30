@@ -6,6 +6,7 @@ package migrate
 func SystemMigrations() []Migration {
 	return []Migration{
 		{Version: 1, Name: "auth_tables", SQL: authTablesSQL},
+		{Version: 2, Name: "realtime_outbox", SQL: realtimeOutboxSQL},
 	}
 }
 
@@ -56,3 +57,17 @@ CREATE TABLE IF NOT EXISTS _dk_audit (
 	metadata   TEXT,
 	created_at INTEGER NOT NULL
 ) STRICT;`
+
+// realtimeOutboxSQL owns the transactional outbox consumed by the v1 SSE
+// publisher. Triggers that populate it are generated from the schema IR, so
+// only collections marked realtime: true write rows here.
+const realtimeOutboxSQL = `CREATE TABLE IF NOT EXISTS _dk_changes (
+	seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+	collection TEXT NOT NULL,
+	record_id  TEXT NOT NULL,
+	action     TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+	payload    TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS _dk_changes_created_at_idx ON _dk_changes (created_at);`
