@@ -256,6 +256,92 @@ func TestOpenConcurrentWrites(t *testing.T) {
 	}
 }
 
+func TestOpenWriteLockWaitAndRollback(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	db, err := Open(ctx, Options{
+		Path:         filepath.Join(t.TempDir(), "lock.db"),
+		BusyTimeout:  2 * time.Second,
+		MaxOpenConns: 4,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.ExecContext(ctx, `CREATE TABLE locked (id INTEGER PRIMARY KEY) STRICT`); err != nil {
+		t.Fatalf("CREATE TABLE: %v", err)
+	}
+
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	firstErr := make(chan error, 1)
+	go func() {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			firstErr <- err
+			return
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO locked (id) VALUES (1)`); err != nil {
+			_ = tx.Rollback()
+			firstErr <- err
+			return
+		}
+		close(holding)
+		<-release
+		firstErr <- tx.Rollback()
+	}()
+	<-holding
+
+	secondDone := make(chan error, 1)
+	go func() {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			secondDone <- err
+			return
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO locked (id) VALUES (2)`); err != nil {
+			_ = tx.Rollback()
+			secondDone <- err
+			return
+		}
+		secondDone <- tx.Commit()
+	}()
+	select {
+	case err := <-secondDone:
+		t.Fatalf("second writer finished before commit: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first transaction rollback: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second transaction after lock release: %v", err)
+	}
+
+	var ids []int
+	rows, err := db.QueryContext(ctx, `SELECT id FROM locked ORDER BY id`)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != 2 {
+		t.Fatalf("ids = %v, want [2] (rolled back write must not survive)", ids)
+	}
+}
+
 func TestOpenCanceledContext(t *testing.T) {
 	t.Parallel()
 

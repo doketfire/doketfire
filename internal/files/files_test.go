@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/doketfire/doketfire/internal/collections"
 )
+
+const testDocumentID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 func TestSaveOpenDelete(t *testing.T) {
 	store, err := New(t.TempDir(), 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := collections.NewID()
+	id := testDocumentID
 	data := []byte("hello file")
 	f, err := store.Save("posts", id, "My Photo.PNG", bytes.NewReader(data))
 	if err != nil {
@@ -54,7 +54,7 @@ func TestLimitsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := collections.NewID()
+	id := testDocumentID
 	if _, err := store.Save("posts", id, "big.txt", strings.NewReader("123456789")); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("expected too large, got %v", err)
 	}
@@ -92,7 +92,7 @@ func TestSanitizeNamePreventsTraversal(t *testing.T) {
 func TestDeleteDocument(t *testing.T) {
 	root := t.TempDir()
 	store, _ := New(root, 1024)
-	id := collections.NewID()
+	id := testDocumentID
 	f, err := store.Save("posts", id, "a.txt", strings.NewReader("a"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestDeleteDocument(t *testing.T) {
 
 func TestOpenRejectsTraversal(t *testing.T) {
 	store, _ := New(t.TempDir(), 1024)
-	id := collections.NewID()
+	id := testDocumentID
 	if _, _, err := store.Open("posts", id, ".."); err == nil {
 		t.Fatal("expected error for ..")
 	}
