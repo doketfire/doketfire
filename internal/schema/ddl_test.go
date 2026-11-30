@@ -94,6 +94,53 @@ func TestBuildDDLAllTypesAndConstraints(t *testing.T) {
 	}
 }
 
+func TestBuildRealtimeTriggersOnlyForOptInTables(t *testing.T) {
+	s := &Schema{
+		Version: 1,
+		Project: "realtime",
+		Tables: []*Table{
+			{
+				Name:     "posts",
+				Realtime: true,
+				Fields: []*Field{
+					{Name: "title", Type: TypeText},
+					{Name: "metadata", Type: TypeJSON},
+					{Name: "raw", Type: TypeBlob},
+				},
+			},
+			{
+				Name:   "notes",
+				Fields: []*Field{{Name: "body", Type: TypeText}},
+			},
+		},
+	}
+
+	stmts, err := Build(s)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+	if len(stmts) != 5 {
+		t.Fatalf("got %d statements, want 5: %v", len(stmts), stmts)
+	}
+	sql := strings.Join(stmts, "\n")
+	for _, name := range []string{"posts_dk_changes_ai", "posts_dk_changes_au", "posts_dk_changes_ad"} {
+		if !strings.Contains(sql, `CREATE TRIGGER "`+name+`"`) {
+			t.Errorf("missing trigger %q in DDL:\n%s", name, sql)
+		}
+	}
+	if strings.Contains(sql, "notes_dk_changes") {
+		t.Fatalf("non-realtime table has an outbox trigger:\n%s", sql)
+	}
+	if !strings.Contains(sql, `json(NEW."metadata")`) || !strings.Contains(sql, `hex(NEW."raw")`) {
+		t.Fatalf("trigger payload does not encode JSON/BLOB columns:\n%s", sql)
+	}
+	for _, action := range []string{"'create'", "'update'", "'delete'"} {
+		if !strings.Contains(sql, action) {
+			t.Errorf("missing action %s in DDL:\n%s", action, sql)
+		}
+	}
+}
+
 func TestBuildDDLDeterministic(t *testing.T) {
 	s1, err := LoadFile(filepath.Join("testdata", "valid", "blog.yaml"))
 	if err != nil {
