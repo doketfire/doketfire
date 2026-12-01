@@ -4,11 +4,13 @@
   import Sessions from './Sessions.svelte'
   import Logs from './Logs.svelte'
   import Maintenance from './Maintenance.svelte'
+  import Rules from './Rules.svelte'
 
   const tabs = [
     ['general', 'General'],
     ['admins', 'Superusuarios'],
     ['sessions', 'Sesiones'],
+    ['rules', 'Reglas'],
     ['logs', 'Registro'],
     ['maintenance', 'Mantenimiento'],
   ]
@@ -41,6 +43,7 @@
     {#if tab === 'general'}<Settings />
     {:else if tab === 'admins'}<Admins />
     {:else if tab === 'sessions'}<Sessions />
+    {:else if tab === 'rules'}<Rules />
     {:else if tab === 'logs'}<Logs />
     {:else if tab === 'maintenance'}<Maintenance />
     {/if}

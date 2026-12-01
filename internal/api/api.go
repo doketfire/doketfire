@@ -12,10 +12,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
+	"sync"
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/doketfire/doketfire/internal/admin"
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/authn"
 	"github.com/doketfire/doketfire/internal/files"
@@ -49,6 +50,7 @@ type Deps struct {
 	Query       *query.Service
 	Auth        Authenticator
 	AuthService *auth.Service
+	Admin       *admin.Service
 	// Policy enforces CEL deny-by-default authorization. When nil no policy
 	// is enforced; production wiring must always supply it.
 	Policy   *policy.Engine
@@ -65,12 +67,15 @@ type Server struct {
 	query           *query.Service
 	auth            Authenticator
 	authService     *auth.Service
+	admin           *admin.Service
 	policy          *policy.Engine
 	realtime        *realtime.Runtime
 	files           *files.Service
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
+	logs            *logBuffer
+	originsMu       sync.RWMutex
 	origins         map[string]struct{}
 	allowAllOrigins bool
 }
@@ -113,6 +118,7 @@ func New(deps Deps) (http.Handler, error) {
 		query:       deps.Query,
 		auth:        deps.Auth,
 		authService: deps.AuthService,
+		admin:       deps.Admin,
 		policy:      deps.Policy,
 		realtime:    deps.Realtime,
 		files:       deps.Files,
@@ -120,25 +126,53 @@ func New(deps Deps) (http.Handler, error) {
 		cfg:         cfg,
 		logger:      deps.Logger,
 		origins:     make(map[string]struct{}, len(cfg.AllowedOrigins)),
+		logs:        newLogBuffer(500),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
-	for _, origin := range cfg.AllowedOrigins {
-		origin = strings.TrimSpace(origin)
-		if origin == "*" {
-			s.allowAllOrigins = true
-			continue
-		}
-		if origin != "" {
-			s.origins[origin] = struct{}{}
-		}
+	s.applyOrigins(cfg.AllowedOrigins)
+	if s.admin != nil {
+		settings := s.admin.Settings()
+		s.applyOrigins(settings.CORSOrigins)
+		s.logs.SetMax(settings.LogRetention)
+		s.admin.SetOnSettingsChange(func(next admin.Settings) {
+			s.applyOrigins(next.CORSOrigins)
+			s.logs.SetMax(next.LogRetention)
+		})
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPI)
-	mux.HandleFunc("GET /api/admin/collections", s.handleAdminCollections)
+	adminMux := http.NewServeMux()
+	adminMux.HandleFunc("GET /api/admin/collections", s.handleAdminCollections)
+	adminMux.HandleFunc("POST /api/admin/collections", s.handleAdminCollectionMutation)
+	adminMux.HandleFunc("GET /api/admin/collections/{name}", s.handleAdminCollectionDetail)
+	adminMux.HandleFunc("PATCH /api/admin/collections/{name}", s.handleAdminCollectionMutation)
+	adminMux.HandleFunc("DELETE /api/admin/collections/{name}", s.handleAdminCollectionMutation)
+	adminMux.HandleFunc("GET /api/admin/collections/{name}/records", s.handleAdminCollectionRecords)
+	adminMux.HandleFunc("POST /api/admin/collections/{name}/records", s.handleAdminCollectionRecords)
+	adminMux.HandleFunc("GET /api/admin/collections/{name}/records/{id}", s.handleAdminCollectionRecord)
+	adminMux.HandleFunc("PATCH /api/admin/collections/{name}/records/{id}", s.handleAdminCollectionRecord)
+	adminMux.HandleFunc("DELETE /api/admin/collections/{name}/records/{id}", s.handleAdminCollectionRecord)
+	adminMux.HandleFunc("GET /api/admin/sessions", s.handleAdminSessions)
+	adminMux.HandleFunc("POST /api/admin/sessions/revoke", s.handleAdminRevokeSessions)
+	adminMux.HandleFunc("GET /api/admin/admins", s.handleAdminAdmins)
+	adminMux.HandleFunc("POST /api/admin/admins", s.handleAdminAdmins)
+	adminMux.HandleFunc("DELETE /api/admin/admins/{id}", s.handleAdminAdmin)
+	adminMux.HandleFunc("POST /api/admin/users", s.handleAdminUsers)
+	adminMux.HandleFunc("DELETE /api/admin/users/{id}", s.handleAdminUser)
+	adminMux.HandleFunc("PATCH /api/admin/users/{id}/password", s.handleAdminUserPassword)
+	adminMux.HandleFunc("GET /api/admin/logs", s.handleAdminLogs)
+	adminMux.HandleFunc("GET /api/admin/settings", s.handleAdminSettings)
+	adminMux.HandleFunc("PATCH /api/admin/settings", s.handleAdminSettings)
+	adminMux.HandleFunc("POST /api/admin/check", s.handleAdminCheck)
+	adminMux.HandleFunc("GET /api/admin/backup", s.handleAdminBackup)
+	adminMux.HandleFunc("POST /api/admin/compact", s.handleAdminCompact)
+	adminMux.HandleFunc("POST /api/admin/restore", s.handleAdminRestore)
+	adminMux.HandleFunc("POST /api/admin/rules/test", s.handleAdminRulesTest)
+	mux.Handle("/api/admin/", s.requireAdmin(adminMux))
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
@@ -173,6 +207,7 @@ func New(deps Deps) (http.Handler, error) {
 		s.requestID,
 		s.securityHeaders,
 		s.cors,
+		s.requestLogger,
 		s.authenticate,
 	), nil
 }
@@ -185,21 +220,6 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(s.openapi)
-}
-
-func (s *Server) handleAdminCollections(w http.ResponseWriter, r *http.Request) {
-	items := make([]map[string]any, 0, len(s.schema.Tables))
-	for _, t := range s.schema.Tables {
-		var documentCount int64
-		if n, err := s.query.Count(r.Context(), query.CountRequest{Collection: t.Name}); err == nil {
-			documentCount = n
-		}
-		items = append(items, map[string]any{
-			"name":          t.Name,
-			"documentCount": documentCount,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 type middleware func(http.Handler) http.Handler
@@ -229,4 +249,3 @@ func RequestID(ctx context.Context) string {
 func PrincipalFrom(ctx context.Context) (Principal, bool) { return authn.FromContext(ctx) }
 
 func newRequestID() string { return ulid.Make().String() }
-

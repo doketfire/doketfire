@@ -280,6 +280,39 @@ func (e *Engine) eval(rule *compiledRule, p authn.Principal, resource, input map
 	return allowed, nil
 }
 
+// Test compiles and evaluates an arbitrary rule with a synthetic context. It
+// is used by the admin rule tester; an empty rule allows the operation.
+func (e *Engine) Test(source string, p authn.Principal, resource, body, queryCtx map[string]any) (bool, error) {
+	rule, err := e.compile(source)
+	if err != nil {
+		return false, err
+	}
+	if rule == nil {
+		return true, nil
+	}
+	request := requestContext(p)
+	if body != nil {
+		request["body"] = body
+	}
+	if queryCtx != nil {
+		request["query"] = queryCtx
+	}
+	out, _, err := rule.program.Eval(map[string]any{
+		"request":  request,
+		"resource": nilIfEmpty(resource),
+		"input":    nilIfEmpty(body),
+		"now":      time.Now().UTC(),
+	})
+	if err != nil {
+		return false, err
+	}
+	allowed, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("policy: rule did not return bool")
+	}
+	return allowed, nil
+}
+
 // AuthorizeWrite checks the collection action and every field write rule for
 // the supplied input. It is called inside the write transaction so a denial
 // rolls the whole operation back.

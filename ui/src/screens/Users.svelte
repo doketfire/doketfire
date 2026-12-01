@@ -27,7 +27,7 @@
 
   const authCollections = $derived(collections.filter((c) => c.type === 'auth'))
   const visibleUsers = $derived(
-    users.filter((user) => `${user.email || ''} ${user.name || ''} ${user.id || ''}`.toLowerCase().includes(search.trim().toLowerCase()))
+    users.filter((user) => `${user.email || ''} ${user.role || ''} ${user.id || ''}`.toLowerCase().includes(search.trim().toLowerCase()))
   )
 
   async function loadCollections() {
@@ -79,11 +79,10 @@
     try {
       if (mode === 'create') {
         const body = { email: form.email.trim(), password: form.password }
-        if (form.name.trim()) body.name = form.name.trim()
-        await api(`/api/collections/${encodeURIComponent(selectedCollection)}/auth-register`, { method: 'POST', body })
+        await api('/api/admin/users', { method: 'POST', body })
         notify('Usuario creado', 'success')
       } else {
-        await api(`/api/collections/${encodeURIComponent(selectedCollection)}/records/${encodeURIComponent(target.id)}/password`, {
+        await api(`/api/admin/users/${encodeURIComponent(target.id)}/password`, {
           method: 'PATCH',
           body: { password: form.password },
         })
@@ -99,7 +98,7 @@
   }
 
   async function deleteUser() {
-    await api(`/api/collections/${encodeURIComponent(selectedCollection)}/records/${encodeURIComponent(target.id)}`, { method: 'DELETE' })
+    await api(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' })
     notify('Usuario eliminado', 'success')
     await loadUsers()
   }
@@ -140,7 +139,7 @@
   <div class="page-head">
     <div class="page-title">
       <h1>Usuarios y autenticación</h1>
-      <p class="page-subtitle">Cuentas de las colecciones de tipo <code>auth</code>.</p>
+      <p class="page-subtitle">Cuentas registradas en el servicio de autenticación del servidor.</p>
     </div>
     <div class="page-actions">
       <select class="select" bind:value={selectedCollection} onchange={loadUsers} aria-label="Colección de autenticación">
@@ -154,15 +153,15 @@
   </div>
 
   {#if !authCollections.length}
-    <StateBlock kind="empty" title="Sin colecciones de autenticación" detail="Crea una colección de tipo auth desde Colecciones para gestionar usuarios." />
+    <StateBlock kind="empty" title="Sin servicio de autenticación" detail="El servidor no expone la colección virtual de usuarios. Revisa que la autenticación esté configurada." />
   {:else if error}
     <StateBlock kind="error" title="No se pudieron cargar los usuarios" detail={error} onRetry={loadUsers} />
   {:else}
     <section class="card">
       <div class="card-head">
         <div class="card-title-group">
-          <h2>{formatNumber(users.length)} {users.length === 1 ? 'usuario' : 'usuarios'} en <code>{selectedCollection}</code></h2>
-          <p class="muted tiny">Los datos se leen del endpoint de administración de registros.</p>
+          <h2>{formatNumber(users.length)} {users.length === 1 ? 'usuario' : 'usuarios'}</h2>
+          <p class="muted tiny">Los datos se leen del endpoint de administración de la colección virtual de usuarios.</p>
         </div>
         <div class="search-input">
           <Icon name="search" size={14} />
@@ -177,13 +176,13 @@
         {:else}
           <div class="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>Email</th><th>Nombre</th><th>Verificado</th><th>Creado</th><th>Sesiones</th><th>Acciones</th></tr></thead>
+              <thead><tr><th>ID</th><th>Email</th><th>Rol</th><th>Verificado</th><th>Creado</th><th>Sesiones</th><th>Acciones</th></tr></thead>
               <tbody>
                 {#each visibleUsers as user (user.id)}
                   <tr>
                     <td class="id-pill" title={user.id}>{truncate(user.id, 12)}</td>
                     <td>{user.email || '—'}</td>
-                    <td>{user.name || '—'}</td>
+                    <td><span class="badge">{user.role || 'user'}</span></td>
                     <td>
                       <span class="badge {user.verified ? 'badge-ok' : 'badge-warn'}">{user.verified ? 'Sí' : 'No'}</span>
                     </td>
@@ -210,7 +209,6 @@
   <form class="form-stack" onsubmit={(e) => { e.preventDefault(); saveUser() }}>
     {#if mode === 'create'}
       <div class="field"><label class="field-label" for="user-email">Correo electrónico</label><input id="user-email" class="input" type="email" bind:value={form.email} required /></div>
-      <div class="field"><label class="field-label" for="user-name">Nombre (opcional)</label><input id="user-name" class="input" type="text" bind:value={form.name} /></div>
     {/if}
     <div class="field">
       <label class="field-label" for="user-password">{mode === 'create' ? 'Contraseña' : 'Nueva contraseña'}</label>
@@ -251,16 +249,16 @@
     {:else}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Token</th><th>Familia</th><th>Colección</th><th>Creada</th><th>Expira</th><th>Uso</th></tr></thead>
+          <thead><tr><th>Token</th><th>Familia</th><th>Rol</th><th>Creada</th><th>Expira</th><th>Uso</th></tr></thead>
           <tbody>
-            {#each sessions as session (session.tokenId)}
+            {#each sessions as session (session.id)}
               <tr>
-                <td class="mono tiny">{truncate(session.tokenId, 12)}</td>
+                <td class="mono tiny">{truncate(session.id, 12)}</td>
                 <td class="mono tiny">{truncate(session.family, 10)}</td>
-                <td class="mono tiny">{session.collection || '—'}</td>
+                <td class="mono tiny">{session.role || '—'}</td>
                 <td class="tiny nowrap">{formatDate(session.createdAt)}</td>
                 <td class="tiny nowrap">{formatDate(session.expiresAt)}</td>
-                <td>{session.used ? 'Usada' : 'Activa'}</td>
+                <td>{session.revokedAt ? 'Revocada' : session.used ? 'Usada' : 'Activa'}</td>
               </tr>
             {/each}
           </tbody>

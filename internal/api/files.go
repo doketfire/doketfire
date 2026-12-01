@@ -127,6 +127,11 @@ func (s *Server) authorizeFile(r *http.Request, collection, recordID string, act
 	if err != nil {
 		return nil, err
 	}
+	// Superusers manage the panel itself and already bypass record policies in
+	// the admin API, so file access follows the same rule.
+	if p.Role == "admin" || p.Role == "superuser" {
+		return rec, nil
+	}
 	if s.policy == nil {
 		return nil, apperr.E("files.authorize", apperr.CodeInternal, "policy is not configured", nil)
 	}

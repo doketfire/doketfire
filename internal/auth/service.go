@@ -340,6 +340,9 @@ func (s *Service) Authenticate(r *http.Request) (authn.Principal, error) {
 // GetUser returns a user by ID.
 func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
 	user, err := s.userByID(ctx, s.db, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, apperr.E("auth.user", apperr.CodeNotFound, "user not found", err)
+	}
 	if err != nil {
 		return nil, err
 	}

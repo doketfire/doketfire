@@ -71,8 +71,9 @@
   }
 
   function subject(row) {
-    if (row.kind === 'admin') return 'Superusuario';
-    return [row.collection, row.userId].filter(Boolean).join(' / ') || 'Usuario';
+    if (row.email) return `${row.kind === 'admin' ? 'Superusuario' : 'Usuario'} · ${row.email}`
+    if (row.kind === 'admin') return 'Superusuario'
+    return [row.collection, row.userId].filter(Boolean).join(' / ') || 'Usuario'
   }
 
   $effect(() => { load(); });
@@ -137,7 +138,9 @@
               <td class="nowrap">{formatDate(row.createdAt)}</td>
               <td class="nowrap">{formatDate(row.expiresAt)}</td>
               <td>
-                <span class:used={row.used} class="session-state">{row.used ? 'Usada' : 'Activa'}</span>
+                <span class:used={row.used || row.revokedAt} class="session-state">
+                  {row.revokedAt ? 'Revocada' : row.used ? 'Usada' : 'Activa'}
+                </span>
               </td>
               <td class="num actions-cell">
                 <button class="btn ghost small" onclick={() => revokeFamily(row)} disabled={!row.family} title="Revocar esta familia de sesiones">

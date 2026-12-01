@@ -2,7 +2,6 @@
   import { api, downloadBlob, errorMessage } from '../lib/api.js';
   import { formatBytes, formatNumber } from '../lib/format.js';
   import { notify } from '../lib/stores.js';
-  import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
   import StateBlock from '../lib/components/StateBlock.svelte';
   import Icon from '../lib/components/Icon.svelte';
 
@@ -10,8 +9,6 @@
   let loadingCheck = $state(true);
   let checkError = $state('');
   let busy = $state('');
-  let confirmRestore = $state(false);
-  let restoreFile = $state(null);
   let compactInfo = $state(null);
 
   async function loadCheck() {
@@ -48,34 +45,6 @@
       notify(errorMessage(err), 'error');
     } finally {
       busy = '';
-    }
-  }
-
-  function pickRestoreFile(event) {
-    restoreFile = event.currentTarget?.files?.[0] || null;
-  }
-
-  async function runRestore() {
-    if (!restoreFile) {
-      notify('Selecciona un archivo de copia de seguridad.', 'error');
-      return;
-    }
-    busy = 'restore';
-    confirmRestore = false;
-    try {
-      const form = new FormData();
-      form.append('file', restoreFile);
-      const report = await api('/api/admin/restore', { method: 'POST', body: form });
-      compactInfo = report;
-      notify('Restauración completada.', 'success');
-      await loadCheck();
-    } catch (err) {
-      notify(errorMessage(err), 'error');
-    } finally {
-      busy = '';
-      restoreFile = null;
-      const input = document.getElementById('restore-file-input');
-      if (input) input.value = '';
     }
   }
 
@@ -138,14 +107,9 @@
       </div>
       <div class="divider"></div>
       <h3>Restaurar</h3>
-      <p class="muted">Esta acción reemplaza la base de datos actual. No se puede deshacer.</p>
-      <label class="field">
-        <span>Archivo de copia (.db)</span>
-        <input id="restore-file-input" type="file" accept=".db,application/octet-stream" onchange={pickRestoreFile} />
-      </label>
-      <button class="btn danger" onclick={() => (confirmRestore = true)} disabled={!restoreFile || busy !== ''}>
-        <Icon name="trash" size={15} /> Restaurar copia
-      </button>
+      <p class="muted">La restauración se ejecuta con el servidor detenido para no reemplazar la base de datos en caliente.</p>
+      <code class="command">doketfire restore -in copia.db</code>
+      <p class="muted tiny">Detén el servidor, ejecuta el comando y vuelve a iniciarlo.</p>
       {#if compactInfo}
         <div class="result ok">
           Última operación: {formatBytes(compactInfo.before)} → {formatBytes(compactInfo.after)}
@@ -163,16 +127,6 @@
     </div>
   </div>
 </section>
-
-<ConfirmDialog
-  open={confirmRestore}
-  title="Restaurar copia de seguridad"
-  message={`Se reemplazará toda la base de datos con «${restoreFile?.name || 'la copia seleccionada'}». Esta acción no se puede deshacer.`}
-  confirmLabel="Restaurar"
-  danger={true}
-  onCancel={() => (confirmRestore = false)}
-  onConfirm={runRestore}
-/>
 
 <style>
   .section h2 { margin-top: 0; }
@@ -192,6 +146,15 @@
   .details dd { margin: 0; font-size: 0.85rem; font-weight: 500; text-align: right; }
   .details dd.ok { color: var(--success); }
   .details dd.bad { color: var(--warning); }
+  .command {
+    display: block;
+    margin: var(--space-sm) 0;
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: 0.85rem;
+    overflow-x: auto;
+  }
   .issues { margin-top: var(--space-md); color: var(--warning); font-size: 0.85rem; }
   .issues ul { margin: var(--space-xs) 0 0; padding-left: 1.2rem; }
   .result { margin-top: var(--space-md); font-size: 0.85rem; }

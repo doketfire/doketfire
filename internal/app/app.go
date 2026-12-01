@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
+	"github.com/doketfire/doketfire/internal/admin"
 	"github.com/doketfire/doketfire/internal/api"
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/config"
@@ -142,11 +143,22 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		rt.Hub.Close()
 		return fail(fmt.Errorf("file service: %w", err))
 	}
+	adminSvc, err := admin.New(ctx, db, sch, querySvc, authSvc, pol, admin.Options{
+		Version:      version,
+		DBPath:       cfg.Database.Path,
+		CORSOrigins:  cfg.Server.CORS,
+		LogRetention: 500,
+	})
+	if err != nil {
+		rt.Hub.Close()
+		return fail(fmt.Errorf("admin service: %w", err))
+	}
 	apiHandler, err := api.New(api.Deps{
 		Schema:      sch,
 		Query:       querySvc,
 		Auth:        authSvc,
 		AuthService: authSvc,
+		Admin:       adminSvc,
 		Policy:      pol,
 		Realtime:    rt,
 		Files:       fileSvc,

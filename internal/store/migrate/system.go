@@ -8,6 +8,7 @@ func SystemMigrations() []Migration {
 		{Version: 1, Name: "auth_tables", SQL: authTablesSQL},
 		{Version: 2, Name: "realtime_outbox", SQL: realtimeOutboxSQL},
 		{Version: 3, Name: "file_metadata", SQL: fileMetadataSQL},
+		{Version: 4, Name: "panel_settings", SQL: settingsSQL},
 	}
 }
 
@@ -92,3 +93,10 @@ const fileMetadataSQL = `CREATE TABLE IF NOT EXISTS _dk_files (
 
 CREATE INDEX IF NOT EXISTS _dk_files_owner_idx ON _dk_files (collection, record_id);
 CREATE INDEX IF NOT EXISTS _dk_files_bucket_idx ON _dk_files (bucket);`
+
+// settingsSQL stores the mutable panel settings as a single JSON row.
+const settingsSQL = `CREATE TABLE IF NOT EXISTS _dk_settings (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	data       TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+) STRICT;`

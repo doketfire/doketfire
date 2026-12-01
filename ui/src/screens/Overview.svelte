@@ -2,7 +2,7 @@
   import { onMount, createEventDispatcher } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatNumber } from '../lib/format.js'
-  import { openCollection, createCollectionRequest } from '../lib/stores.js'
+  import { openCollection } from '../lib/stores.js'
   import Icon from '../lib/components/Icon.svelte'
 
   const dispatch = createEventDispatcher()
@@ -33,11 +33,6 @@
     dispatch('open-collection')
   }
 
-  function createCol() {
-    createCollectionRequest.update((n) => n + 1)
-    dispatch('create-collection')
-  }
-
   onMount(load)
 </script>
 
@@ -45,12 +40,7 @@
   <div class="page-head">
     <div class="page-title">
       <h1>Bienvenido a Doketfire</h1>
-      <p class="page-subtitle">Tus datos organizados en colecciones. Empieza por crear una.</p>
-    </div>
-    <div class="page-actions">
-      <button type="button" class="btn btn-primary" onclick={createCol}>
-        <Icon name="plus" size={14} /> Nueva colección
-      </button>
+      <p class="page-subtitle">Tus datos organizados en colecciones definidas en <code>doketfire.yaml</code>.</p>
     </div>
   </div>
 
@@ -61,11 +51,12 @@
   {:else if !collections.length}
     <div class="welcome-stack">
       <div class="welcome-icon" aria-hidden="true"><Icon name="database" size={40} /></div>
-      <h2>Empieza con una colección</h2>
-      <p class="muted">Una colección es como una carpeta para tus datos. Crea la primera y empieza a guardar documentos.</p>
-      <button type="button" class="btn btn-primary btn-block" onclick={createCol}>
-        <Icon name="plus" size={15} /> Crear mi primera colección
-      </button>
+      <h2>Define tu primera colección</h2>
+      <p class="muted">Añade una tabla a <code>doketfire.yaml</code>, reinicia el servidor y aparecerá aquí automáticamente.</p>
+      <pre class="schema-snippet">tables:
+  articulos:
+    fields:
+      titulo: &#123; type: text, required: true &#125;</pre>
     </div>
   {:else}
     <div class="grid grid-2">
@@ -117,7 +108,12 @@
   }
   .welcome-stack h2 { font-size: 22px; }
   .welcome-stack p { max-width: 420px; line-height: 1.6; }
-  .welcome-stack .btn { max-width: 340px; }
+  .schema-snippet {
+    width: 100%; max-width: 460px; margin-top: 6px; padding: 12px 14px;
+    text-align: left; overflow-x: auto;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-elevated); color: var(--text); font-size: 12px; line-height: 1.6;
+  }
   .collection-list { display: flex; flex-direction: column; gap: 8px; }
   .collection-row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;

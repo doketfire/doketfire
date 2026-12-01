@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/doketfire/doketfire/internal/admin"
 	"github.com/doketfire/doketfire/internal/apperr"
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/query"
@@ -91,11 +92,16 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 // useAuth rebuilds the handler with real token authentication enabled.
 func (e *testEnv) useAuth(t *testing.T) {
 	t.Helper()
+	adminSvc, err := admin.New(context.Background(), e.db, e.schema, e.query, e.auth, nil, admin.Options{})
+	if err != nil {
+		t.Fatalf("admin.New: %v", err)
+	}
 	h, err := New(Deps{
 		Schema:      e.schema,
 		Query:       e.query,
 		Auth:        e.auth,
 		AuthService: e.auth,
+		Admin:       adminSvc,
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

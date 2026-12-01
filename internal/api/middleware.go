@@ -87,7 +87,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		if s.allowAllOrigins {
+		if s.allowsAllOrigins() {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -102,11 +102,40 @@ func (s *Server) cors(next http.Handler) http.Handler {
 }
 
 func (s *Server) originAllowed(origin string) bool {
+	s.originsMu.RLock()
+	defer s.originsMu.RUnlock()
 	if s.allowAllOrigins {
 		return true
 	}
 	_, ok := s.origins[origin]
 	return ok
+}
+
+func (s *Server) allowsAllOrigins() bool {
+	s.originsMu.RLock()
+	defer s.originsMu.RUnlock()
+	return s.allowAllOrigins
+}
+
+// applyOrigins replaces the CORS allowlist at runtime. Settings changes call
+// it without restarting the server.
+func (s *Server) applyOrigins(origins []string) {
+	next := make(map[string]struct{}, len(origins))
+	allowAll := false
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		if origin == "*" {
+			allowAll = true
+			continue
+		}
+		if origin != "" {
+			next[origin] = struct{}{}
+		}
+	}
+	s.originsMu.Lock()
+	s.origins = next
+	s.allowAllOrigins = allowAll
+	s.originsMu.Unlock()
 }
 
 // authenticate inserts a Principal in the request context. With no

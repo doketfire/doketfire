@@ -48,11 +48,12 @@
     if (!Number.isInteger(retention) || retention < 50 || retention > 5000) return 'La retención de registros debe estar entre 50 y 5000.';
     const origins = form.corsOrigins.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     for (const origin of origins) {
+      if (origin === '*') continue;
       try {
         const url = new URL(origin);
         if (!['http:', 'https:'].includes(url.protocol) || !url.host) throw new Error('invalid');
       } catch {
-        return `Origen CORS no válido: «${origin}». Usa http:// o https:// con dominio.`;
+        return `Origen CORS no válido: «${origin}». Usa http:// o https:// con dominio, o * para permitir todos.`;
       }
     }
     return '';
