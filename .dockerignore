@@ -10,6 +10,9 @@ backups
 files
 sdk/ts/node_modules
 sdk/ts/dist
+ui/build
+ui/node_modules
+ui/.vite
 *.db
 *.exe
 *.log

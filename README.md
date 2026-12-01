@@ -30,6 +30,12 @@
 ### 1. Build and Run
 
 ```bash
+# Build the frontend embedded in the binary
+cd ui
+bun install --frozen-lockfile
+bun run build
+cd ..
+
 # Build the binary
 go build -o doketfire ./cmd/doketfire
 
@@ -189,17 +195,17 @@ docker build -t doketfire .
 
 Requirements:
 - **Go 1.26+** (for the backend server)
-- **Bun** (only needed when compiling the UI in `ui/`)
+- **Bun** (to build the embedded UI before building or testing Go)
 
 ```bash
-# Run backend tests
-go test ./...
-
-# Build the embedded frontend (outputs to ui/build/)
+# Prepare the embedded frontend (ui/build/ is generated and git-ignored)
 cd ui
-bun install
+bun install --frozen-lockfile
 bun run build
 cd ..
+
+# Run backend tests
+go test ./...
 
 # Rebuild server with newly built UI assets
 go build -o doketfire ./cmd/doketfire

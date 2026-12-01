@@ -19,7 +19,7 @@ cd ui
 bun run build
 ```
 
-Vite vacía `ui/build` y genera referencias con hash a `/_/assets/...` en `ui/build/index.html`. No edites `ui/build` a mano: es artefacto generado.
+Vite vacía `ui/build` y genera referencias con hash a `/_/assets/...` en `ui/build/index.html`. No edites `ui/build` a mano: es un artefacto generado e ignorado por Git. Debe generarse antes de compilar o probar el binario de Go, que lo incrusta.
 
 ## Pruebas
 

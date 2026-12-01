@@ -28,7 +28,8 @@ coverage.*
 /sdk/ts/dist/
 *.tsbuildinfo
 
-# Admin panel (Svelte + Vite; only ui/build is committed)
+# Admin panel (Svelte + Vite)
+/ui/build/
 /ui/node_modules/
 /ui/.vite/
 

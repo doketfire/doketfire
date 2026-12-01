@@ -1,5 +1,12 @@
 # syntax=docker/dockerfile:1
 
+FROM oven/bun:1.4.4-alpine AS ui
+WORKDIR /src/ui
+COPY ui/package.json ui/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY ui/ ./
+RUN bun run build
+
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 
@@ -7,6 +14,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+COPY --from=ui /src/ui/build ./ui/build
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X main.version=${VERSION}" \
