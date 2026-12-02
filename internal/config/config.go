@@ -50,7 +50,7 @@ type TLSConfig struct {
 
 // DatabaseConfig configures the database engine and connection pool.
 type DatabaseConfig struct {
-	Engine       string        `yaml:"engine"` // sqlite | libsql | bbolt
+	Engine       string        `yaml:"engine"` // sqlite (implemented). libsql/bbolt are reserved, not implemented yet.
 	Path         string        `yaml:"path"`
 	BusyTimeout  time.Duration `yaml:"busy_timeout"`
 	MaxOpenConns int           `yaml:"max_open_conns"`
@@ -79,7 +79,7 @@ type OAuthProviderConfig struct {
 
 // StorageConfig configures file storage.
 type StorageConfig struct {
-	Driver   string                  `yaml:"driver"` // local | s3
+	Driver   string                  `yaml:"driver"` // local (implemented). s3 is reserved, not implemented yet.
 	LocalDir string                  `yaml:"local_dir"`
 	Buckets  map[string]BucketConfig `yaml:"buckets"`
 }
@@ -445,9 +445,11 @@ func (c Config) Validate() error {
 	}
 
 	switch c.Database.Engine {
-	case "sqlite", "libsql", "bbolt":
+	case "sqlite":
+	case "libsql", "bbolt":
+		return fmt.Errorf("config: database.engine %q is not implemented yet (supported: sqlite)", c.Database.Engine)
 	default:
-		return fmt.Errorf("config: invalid database.engine %q", c.Database.Engine)
+		return fmt.Errorf("config: invalid database.engine %q (supported: sqlite)", c.Database.Engine)
 	}
 	if c.Database.Path == "" {
 		return errors.New("config: database.path is required")
@@ -484,8 +486,9 @@ func (c Config) Validate() error {
 			return errors.New("config: storage.local_dir is required for local driver")
 		}
 	case "s3":
+		return fmt.Errorf("config: storage.driver %q is not implemented yet (supported: local)", c.Storage.Driver)
 	default:
-		return fmt.Errorf("config: invalid storage.driver %q", c.Storage.Driver)
+		return fmt.Errorf("config: invalid storage.driver %q (supported: local)", c.Storage.Driver)
 	}
 	for name, b := range c.Storage.Buckets {
 		if b.MaxSizeBytes < 0 {

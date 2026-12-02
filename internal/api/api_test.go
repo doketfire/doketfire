@@ -77,6 +77,9 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 
 	deps.Schema = sch
 	deps.Query = q
+	if deps.DB == nil {
+		deps.DB = db
+	}
 	if deps.AuthService == nil {
 		deps.AuthService = authSvc
 	}
@@ -103,6 +106,7 @@ func (e *testEnv) useAuth(t *testing.T) {
 		Auth:        e.auth,
 		AuthService: e.auth,
 		Admin:       adminSvc,
+		DB:          e.db,
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -173,6 +177,32 @@ func TestHealthAndRequestID(t *testing.T) {
 	})
 	if rec.Header().Get("X-Request-ID") != "req-123" {
 		t.Fatalf("request id = %q, want req-123", rec.Header().Get("X-Request-ID"))
+	}
+}
+
+func TestReady(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Deps{})
+	rec := env.request(t, http.MethodGet, "/api/ready", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ready status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeMap(t, rec)["status"]; got != "ready" {
+		t.Fatalf("ready body = %v", decodeMap(t, rec))
+	}
+}
+
+func TestCollections(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Deps{})
+	rec := env.request(t, http.MethodGet, "/api/collections", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("collections status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := decodeMap(t, rec)
+	raw, ok := body["collections"].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("collections = %v", body["collections"])
 	}
 }
 

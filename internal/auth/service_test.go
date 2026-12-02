@@ -199,6 +199,33 @@ func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
 	}
 }
 
+func TestLogoutRevokesRefreshToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc := newTestService(t, openAuthDB(t), Config{})
+	res, err := svc.Register(ctx, RegisterRequest{Email: "logout@example.test", Password: "correct horse"})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if err := svc.Logout(ctx, res.Tokens.RefreshToken); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if _, err := svc.Refresh(ctx, res.Tokens.RefreshToken); !apperr.IsCode(err, apperr.CodeUnauthorized) {
+		t.Fatalf("refresh after logout = %v, want unauthorized", err)
+	}
+	// Idempotent: unknown/empty tokens do not error.
+	if err := svc.Logout(ctx, res.Tokens.RefreshToken); err != nil {
+		t.Fatalf("second Logout: %v", err)
+	}
+	if err := svc.Logout(ctx, ""); err != nil {
+		t.Fatalf("empty Logout: %v", err)
+	}
+	if err := svc.Logout(ctx, "not-a-token"); err != nil {
+		t.Fatalf("unknown Logout: %v", err)
+	}
+}
+
 func TestAPIKeyLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

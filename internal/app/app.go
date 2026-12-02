@@ -162,6 +162,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		Policy:      pol,
 		Realtime:    rt,
 		Files:       fileSvc,
+		DB:          db,
 		OpenAPI:     document,
 		Config: api.Config{
 			MaxBodyBytes:   1 << 20,

@@ -165,6 +165,8 @@ func TestValidateErrors(t *testing.T) {
 		{"acme no domain", func(c *Config) { c.Server.TLS.Mode = "acme" }, "tls.domain"},
 		{"manual no key", func(c *Config) { c.Server.TLS.Mode = "manual"; c.Server.TLS.Cert = "a" }, "tls.key"},
 		{"bad engine", func(c *Config) { c.Database.Engine = "postgres" }, "database.engine"},
+		{"libsql not implemented", func(c *Config) { c.Database.Engine = "libsql" }, "not implemented"},
+		{"bbolt not implemented", func(c *Config) { c.Database.Engine = "bbolt" }, "not implemented"},
 		{"empty db path", func(c *Config) { c.Database.Path = "" }, "database.path"},
 		{"bad max open", func(c *Config) { c.Database.MaxOpenConns = 0 }, "max_open_conns"},
 		{"bad sync", func(c *Config) { c.Database.Synchronous = "OFF" }, "synchronous"},
@@ -182,6 +184,7 @@ func TestValidateErrors(t *testing.T) {
 		{"negative bucket size", func(c *Config) {
 			c.Storage.Buckets = map[string]BucketConfig{"avatars": {MaxSizeBytes: -1}}
 		}, "max_size_bytes"},
+		{"s3 not implemented", func(c *Config) { c.Storage.Driver = "s3" }, "not implemented"},
 	}
 
 	for _, tt := range tests {

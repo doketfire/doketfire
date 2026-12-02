@@ -324,6 +324,40 @@ func (s *Service) Refresh(ctx context.Context, raw string) (*Tokens, error) {
 	return &tokens, nil
 }
 
+// Logout revokes the refresh token session if it exists. It is idempotent:
+// unknown, expired or already-revoked tokens are treated as logged out.
+func (s *Service) Logout(ctx context.Context, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	hash := hashToken(raw)
+	ms := s.now().UnixMilli()
+	return store.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		var sessionID, userID string
+		var revokedAt sql.NullInt64
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, revoked_at
+			FROM _dk_sessions WHERE refresh_hash = ?`, hash,
+		).Scan(&sessionID, &userID, &revokedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("auth: read session for logout: %w", err)
+		}
+		if revokedAt.Valid {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE _dk_sessions SET revoked_at = ?, last_used_at = ?
+			WHERE id = ? AND revoked_at IS NULL`, ms, ms, sessionID); err != nil {
+			return fmt.Errorf("auth: revoke session on logout: %w", err)
+		}
+		return s.insertAudit(ctx, tx, userID, "auth.logout", userID, map[string]any{"session_id": sessionID})
+	})
+}
+
 // Authenticate implements api.Authenticator for both JWT access tokens and
 // API keys.
 func (s *Service) Authenticate(r *http.Request) (authn.Principal, error) {

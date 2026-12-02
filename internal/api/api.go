@@ -7,16 +7,20 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
+
+	"github.com/doketfire/doketfire/internal/apperr"
 
 	"github.com/doketfire/doketfire/internal/admin"
 	"github.com/doketfire/doketfire/internal/auth"
@@ -65,6 +69,7 @@ type Deps struct {
 	Policy   *policy.Engine
 	Realtime *realtime.Runtime
 	Files    *files.Service
+	DB       *sql.DB
 	OpenAPI  []byte
 	Config   Config
 	Logger   *slog.Logger
@@ -80,6 +85,7 @@ type Server struct {
 	policy          *policy.Engine
 	realtime        *realtime.Runtime
 	files           *files.Service
+	db              *sql.DB
 	openapi         []byte
 	cfg             Config
 	logger          *slog.Logger
@@ -132,6 +138,7 @@ func New(deps Deps) (http.Handler, error) {
 		policy:      deps.Policy,
 		realtime:    deps.Realtime,
 		files:       deps.Files,
+		db:          deps.DB,
 		openapi:     doc,
 		cfg:         cfg,
 		logger:      deps.Logger,
@@ -155,7 +162,9 @@ func New(deps Deps) (http.Handler, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/ready", s.handleReady)
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPI)
+	mux.HandleFunc("GET /api/collections", s.handleCollections)
 	adminMux := http.NewServeMux()
 	adminMux.HandleFunc("GET /api/admin/collections", s.handleAdminCollections)
 	adminMux.HandleFunc("POST /api/admin/collections", s.handleAdminCollectionMutation)
@@ -187,6 +196,7 @@ func New(deps Deps) (http.Handler, error) {
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", s.handleMe)
 	mux.HandleFunc("POST /api/auth/keys", s.handleCreateAPIKey)
 	mux.HandleFunc("GET /api/auth/keys", s.handleListAPIKeys)
@@ -232,6 +242,48 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if s.db == nil {
+		s.writeError(w, r, apperr.E("api.ready", apperr.CodeInternal, "database is not configured", nil))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.PingContext(ctx); err != nil {
+		s.writeError(w, r, apperr.E("api.ready", apperr.CodeInternal, "database is not ready", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+func (s *Server) handleCollections(w http.ResponseWriter, _ *http.Request) {
+	type collectionSummary struct {
+		Name     string   `json:"name"`
+		Type     string   `json:"type"`
+		Realtime bool     `json:"realtime"`
+		Actions  []string `json:"actions,omitempty"`
+	}
+	collections := make([]collectionSummary, 0, len(s.schema.Tables))
+	for _, t := range s.schema.Tables {
+		actions := make([]string, 0, len(t.Permissions))
+		for a := range t.Permissions {
+			actions = append(actions, string(a))
+		}
+		sort.Strings(actions)
+		kind := "base"
+		if t.Name == "_dk_users" {
+			kind = "auth"
+		}
+		collections = append(collections, collectionSummary{
+			Name:     t.Name,
+			Type:     kind,
+			Realtime: t.Realtime,
+			Actions:  actions,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"collections": collections})
 }
 
 func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
