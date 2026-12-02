@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,23 +67,60 @@ func TestCheckAndSuperuserCommands(t *testing.T) {
 func TestBackupAndRestoreCommands(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath, _ := writeProject(t, dir, "app.db")
+	localDir := filepath.Join(dir, "files")
+	if err := os.MkdirAll(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "hello.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := run([]string{"superuser", "-config", cfgPath,
 		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
 		t.Fatalf("create superuser: %v", err)
 	}
 
-	backup := filepath.Join(dir, "backup.sqlite")
+	backup := filepath.Join(dir, "backup.dkbackup")
 	if err := run([]string{"backup", "-config", cfgPath, "-out", backup}); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 	if st, err := os.Stat(backup); err != nil || st.Size() == 0 {
 		t.Fatalf("backup file: %v", err)
 	}
+	zr, err := zip.OpenReader(backup)
+	if err != nil {
+		t.Fatalf("open backup archive: %v", err)
+	}
+	defer zr.Close()
+	manifestFile, err := findZipFile(zr, "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestReader, err := manifestFile.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest backupManifest
+	if err := json.NewDecoder(manifestReader).Decode(&manifest); err != nil {
+		manifestReader.Close()
+		t.Fatalf("decode manifest: %v", err)
+	}
+	manifestReader.Close()
+	if manifest.Format != "doketfire-backup" || manifest.Version != 1 {
+		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+	for _, entry := range []string{"database/app.db", "schema/doketfire.yaml", "files/hello.txt"} {
+		if _, err := findZipFile(zr, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	restoredDir := filepath.Join(dir, "restored")
 	restoredCfg, _ := writeProject(t, restoredDir, "app.db")
 	if err := run([]string{"restore", "-config", restoredCfg, "-in", backup}); err != nil {
 		t.Fatalf("restore: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(restoredDir, "files", "hello.txt")); err != nil || string(data) != "hello" {
+		t.Fatalf("restored file: data=%q err=%v", data, err)
 	}
 	if err := run(append([]string{"check"}, "-config", restoredCfg)); err != nil {
 		t.Fatalf("check restored database: %v", err)
@@ -91,8 +130,46 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 		t.Fatal("restored database must still contain the administrator")
 	}
 
-	if err := run([]string{"restore", "-config", restoredCfg, "-in", filepath.Join(dir, "missing.sqlite")}); err == nil {
+	if err := run([]string{"restore", "-config", restoredCfg, "-in", filepath.Join(dir, "missing.dkbackup")}); err == nil {
 		t.Fatal("expected error for missing backup")
+	}
+}
+
+func findZipFile(zr *zip.ReadCloser, name string) (*zip.File, error) {
+	for _, file := range zr.File {
+		if file.Name == name {
+			return file, nil
+		}
+	}
+	return nil, fmt.Errorf("archive entry %q not found", name)
+}
+
+func TestExtractAndVerifyRejectsChecksumMismatch(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "tampered.dkbackup")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(file)
+	if err := addZipBytes(zw, "database/app.db", []byte("tampered")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	err = extractAndVerify(zr, backupArtifact{
+		Path: "database/app.db", SHA256: sha256Hex([]byte("expected")), Size: 8,
+	}, filepath.Join(t.TempDir(), "app.db"))
+	if err == nil {
+		t.Fatal("expected checksum mismatch")
 	}
 }
 
@@ -137,7 +214,10 @@ database:
   path: %q
 auth:
   jwt_secret: 0123456789abcdef0123456789abcdef
-`, schemaPath, filepath.Join(dir, dbName))
+storage:
+  driver: local
+  local_dir: %q
+`, schemaPath, filepath.Join(dir, dbName), filepath.Join(dir, "files"))
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

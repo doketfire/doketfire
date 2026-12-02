@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,8 +28,8 @@ const usage = `usage: doketfire <command> [options]
 
 commands:
   serve       run the v1 HTTP server
-  backup      create a SQLite backup (-out file)
-  restore     restore a SQLite backup (-in file)
+  backup      create a logical backup archive (-out file)
+  restore     restore a backup archive or legacy SQLite file (-in file)
   check       validate config, schema and database
   superuser   create an administrator (-email, -password, -role)
   version     print the binary version
@@ -125,12 +124,12 @@ func backupCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	dst := envOr("DOKET_BACKUP", "backup.sqlite")
+	dst := envOr("DOKET_BACKUP", "backup.dkbackup")
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
-	fs.StringVar(&dst, "out", dst, "destination SQLite backup file")
+	fs.StringVar(&dst, "out", dst, "destination backup archive")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -144,32 +143,7 @@ func backupCommand(args []string) error {
 		return err
 	}
 	defer db.Close()
-	return sqliteBackup(ctx, db, dst)
-}
-
-func sqliteBackup(ctx context.Context, db *sql.DB, dst string) error {
-	target, err := filepath.Abs(strings.TrimSpace(dst))
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(dst) == "" {
-		return errors.New("backup destination is required")
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.tmp-%d", target, time.Now().UnixNano())
-	_ = os.Remove(tmp)
-	defer os.Remove(tmp)
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
-		return fmt.Errorf("vacuum into backup: %w", err)
-	}
-	_ = os.Remove(target)
-	if err := os.Rename(tmp, target); err != nil {
-		return fmt.Errorf("install backup: %w", err)
-	}
-	fmt.Printf("backup written to %s\n", target)
-	return nil
+	return createBackup(ctx, db, cfg, dst)
 }
 
 func restoreCommand(args []string) error {
@@ -177,36 +151,19 @@ func restoreCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	src := envOr("DOKET_RESTORE", "backup.sqlite")
+	src := envOr("DOKET_RESTORE", "backup.dkbackup")
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
-	fs.StringVar(&src, "in", src, "source SQLite backup file")
+	fs.StringVar(&src, "in", src, "source backup archive or legacy SQLite file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("read backup: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o700); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.restore-%d", cfg.Database.Path, time.Now().UnixNano())
-	defer os.Remove(tmp)
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	_ = os.Remove(cfg.Database.Path)
-	if err := os.Rename(tmp, cfg.Database.Path); err != nil {
-		return fmt.Errorf("install restored database: %w", err)
-	}
-	fmt.Printf("restored %s from %s\n", cfg.Database.Path, src)
-	return nil
+	return restoreBackup(context.Background(), cfg, src)
 }
 
 func checkCommand(args []string) error {
