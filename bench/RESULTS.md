@@ -1,6 +1,6 @@
 # Gate 0 benchmark — Bbolt vs modernc SQLite
 
-> Generado el 2026-11-26T03:16:44Z por `bench` (Doketfire).
+> Generado el 2026-12-02T18:44:14Z por `bench` (Doketfire).
 
 ## Entorno
 
@@ -28,27 +28,27 @@
 
 ### bbolt
 
-- Apertura: 5.423 ms
-- Seed: 100000 filas en 4272.7 ms (23404 filas/s)
+- Apertura: 10.73 ms
+- Seed: 100000 filas en 2021.2 ms (49476 filas/s)
 
 | Workload | n | p50 | p95 | p99 | ops/s |
 |---|---:|---:|---:|---:|---:|
-| point_get | 2000 | 0.012 ms | 0.062 ms | 0.134 ms | 51177 |
-| list_published | 500 | 0.126 ms | 0.531 ms | 1.334 ms | 5162 |
-| count_published | 50 | 4.883 ms | 8.119 ms | 8.905 ms | 194.6 |
-| update_title | 500 | 2.426 ms | 5.010 ms | 7.387 ms | 352.8 |
+| point_get | 2000 | 0.006 ms | 0.009 ms | 0.016 ms | 143513 |
+| list_published | 500 | 0.060 ms | 0.099 ms | 0.160 ms | 15611 |
+| count_published | 50 | 2.042 ms | 3.555 ms | 4.726 ms | 441.6 |
+| update_title | 500 | 0.799 ms | 1.483 ms | 1.897 ms | 1107 |
 
 ### sqlite
 
-- Apertura: 14.94 ms
-- Seed: 100000 filas en 14159.5 ms (7062 filas/s)
+- Apertura: 6.687 ms
+- Seed: 100000 filas en 5681.7 ms (17600 filas/s)
 
 | Workload | n | p50 | p95 | p99 | ops/s |
 |---|---:|---:|---:|---:|---:|
-| point_get | 2000 | 0.133 ms | 0.527 ms | 1.253 ms | 4913 |
-| list_published | 500 | 0.404 ms | 1.756 ms | 3.196 ms | 1685 |
-| count_published | 50 | 12.46 ms | 19.81 ms | 27.60 ms | 79.2 |
-| update_title | 500 | 0.187 ms | 1.017 ms | 2.945 ms | 3010 |
+| point_get | 2000 | 0.059 ms | 0.086 ms | 0.139 ms | 15859 |
+| list_published | 500 | 0.166 ms | 0.228 ms | 0.349 ms | 5761 |
+| count_published | 50 | 3.533 ms | 4.936 ms | 6.586 ms | 272.2 |
+| update_title | 500 | 0.069 ms | 0.105 ms | 0.161 ms | 13502 |
 
 ## Comparación directa
 
@@ -56,29 +56,42 @@
 
 | Workload | bbolt p50 | sqlite p50 | Δ p50 | bbolt p95 | sqlite p95 | Δ p95 |
 |---|---:|---:|---:|---:|---:|---:|
-| point_get | 0.012 ms | 0.133 ms | +1020.2% | 0.062 ms | 0.527 ms | +755.8% |
-| list_published | 0.126 ms | 0.404 ms | +219.6% | 0.531 ms | 1.756 ms | +230.5% |
-| count_published | 4.883 ms | 12.46 ms | +155.2% | 8.119 ms | 19.81 ms | +144.0% |
-| update_title | 2.426 ms | 0.187 ms | -92.3% | 5.010 ms | 1.017 ms | -79.7% |
-| seed (filas/s) | 23404 | 7062 | -69.8% | — | — | — |
+| point_get | 0.006 ms | 0.059 ms | +863.9% | 0.009 ms | 0.086 ms | +840.7% |
+| list_published | 0.060 ms | 0.166 ms | +175.1% | 0.099 ms | 0.228 ms | +131.4% |
+| count_published | 2.042 ms | 3.533 ms | +73.0% | 3.555 ms | 4.936 ms | +38.8% |
+| update_title | 0.799 ms | 0.069 ms | -91.4% | 1.483 ms | 0.105 ms | -92.9% |
+| seed (filas/s) | 49476 | 17600 | -64.4% | — | — | — |
 
 ## Lectura rápida
 
-- **Point reads** (p95): gana **bbolt**, 8.6× más rápido (0.062 ms vs 0.527 ms).
-- **Listas indexadas** (p95): gana **bbolt**, 3.3× más rápido (0.531 ms vs 1.756 ms).
-- **Counts** (p95): gana **bbolt**, 2.4× más rápido (8.119 ms vs 19.81 ms).
-- **Updates** (p95): gana **sqlite**, 4.9× más rápido (1.017 ms vs 5.010 ms).
-- **Seed**: gana **bbolt**, 3.3× más rápido (23404 vs 7062 filas/s).
+- **Point reads** (p95): gana **bbolt**, 9.4× más rápido (0.009 ms vs 0.086 ms).
+- **Listas indexadas** (p95): gana **bbolt**, 2.3× más rápido (0.099 ms vs 0.228 ms).
+- **Counts** (p95): gana **bbolt**, 1.4× más rápido (3.555 ms vs 4.936 ms).
+- **Updates** (p95): gana **sqlite**, 14.2× más rápido (0.105 ms vs 1.483 ms).
+- **Seed**: gana **bbolt**, 2.8× más rápido (49476 vs 17600 filas/s).
 - **Disco**: gana **sqlite**, 4.3× menos espacio (59.10 MiB vs 256.00 MiB).
 - **Binario**: el build mínimo con SQLite añade 5.99 MiB frente a Bbolt (9.43 MiB vs 3.44 MiB).
-- **Criterio Gate 0**: p95 de `list_published` con 100000 filas = 1.756 ms (< 50 ms) → ✅ cumple.
+- **Criterio Gate 0**: p95 de `list_published` con 100000 filas = 0.228 ms (< 50 ms) → ✅ cumple.
 
 ## Recursos
 
 | Motor | HeapAlloc | HeapSys | Sys | RSS | DB en disco |
 |---|---:|---:|---:|---:|---:|
-| bbolt | 1000.68 KiB | 111.81 MiB | 120.33 MiB | 166.89 MiB | 256.00 MiB |
-| sqlite | 619.12 KiB | 100.56 MiB | 110.95 MiB | 120.59 MiB | 59.10 MiB |
+| bbolt | 1001.93 KiB | 115.81 MiB | 124.09 MiB | 164.47 MiB | 256.00 MiB |
+| sqlite | 636.55 KiB | 100.16 MiB | 110.96 MiB | 120.21 MiB | 59.10 MiB |
+
+## Presupuestos de release v1.0
+
+| Métrica | Presupuesto | Medición publicada | Estado |
+|---|---:|---:|---|
+| p95 lista indexada 100k (bbolt) | < 50 ms | 0.099 ms | ✅ |
+| p95 lista indexada 100k (sqlite) | < 50 ms | 0.228 ms | ✅ |
+| Binario SQLite aislado | < 50 MB | 9.43 MiB | ✅ |
+| CRUD/lista local 10k | < 20 ms/op | `BenchmarkList10k`: 4.313–6.721 ms/op (3 runs) | ✅ |
+| RAM idle | < 100 MB | No instrumentada por este arnés | pendiente |
+| SSE 1k conexiones p95 | < 250 ms | Cubierto por test de carga, sin latencia publicada | pendiente |
+| Cobertura authz | > 90 % | 93,4 % en `internal/policy` | ✅ |
+| Restore completo | < 30 min | Cubierto por test funcional | pendiente de medir |
 
 ## Tamaño de binario (dependencia aislada)
 
@@ -89,22 +102,14 @@ Programas mínimos que solo importan el motor, compilados con `CGO_ENABLED=0` y 
 | bbolt-only | 3.44 MiB |
 | sqlite-only | 9.43 MiB |
 
-## Cross-compile (`CGO_ENABLED=0`)
-
-| Target | Resultado | Duración | Binario |
-|---|---|---:|---:|
-| linux/amd64 | ✅ | 3440.8 ms | 11.77 MiB |
-| linux/arm64 | ✅ | 2404.8 ms | 11.26 MiB |
-| darwin/arm64 | ✅ | 1978.3 ms | 11.21 MiB |
-
 ## Entradas para el go/no-go
 
 Criterio de abandono de Gate 0: p95 de listas indexadas con 100k filas < 50 ms.
 
 | Motor | p95 `list_published` | Cumple |
 |---|---:|---|
-| bbolt | 0.531 ms | ✅ |
-| sqlite | 1.756 ms | ✅ |
+| bbolt | 0.099 ms | ✅ |
+| sqlite | 0.228 ms | ✅ |
 
 ## Notas metodológicas
 

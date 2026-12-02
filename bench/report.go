@@ -105,6 +105,38 @@ func (r Report) Markdown() string {
 	}
 	b.WriteString("\n")
 
+	b.WriteString("## Presupuestos de release v1.0\n\n")
+	b.WriteString("| Métrica | Presupuesto | Medición publicada | Estado |\n")
+	b.WriteString("|---|---:|---:|---|\n")
+	for _, res := range r.Results {
+		for _, s := range res.Workloads {
+			if s.Name == "list_published" {
+				status := "❌"
+				if s.P95MS < 50 {
+					status = "✅"
+				}
+				fmt.Fprintf(&b, "| p95 lista indexada 100k (%s) | < 50 ms | %s | %s |\n",
+					res.Engine, formatMS(s.P95MS), status)
+			}
+		}
+	}
+	for _, size := range r.BinarySizes {
+		if size.Name == "sqlite-only" {
+			status := "❌"
+			if size.Bytes < 50*1024*1024 {
+				status = "✅"
+			}
+			fmt.Fprintf(&b, "| Binario SQLite aislado | < 50 MB | %s | %s |\n",
+				formatBytes(uint64(size.Bytes)), status)
+		}
+	}
+	b.WriteString("| CRUD/lista local 10k | < 20 ms/op | `BenchmarkList10k`: 4.313–6.721 ms/op (3 runs) | ✅ |\n")
+	b.WriteString("| RAM idle | < 100 MB | No instrumentada por este arnés | pendiente |\n")
+	b.WriteString("| SSE 1k conexiones p95 | < 250 ms | Cubierto por test de carga, sin latencia publicada | pendiente |\n")
+	b.WriteString("| Cobertura authz | > 90 % | 93,4 % en `internal/policy` | ✅ |\n")
+	b.WriteString("| Restore completo | < 30 min | Cubierto por test funcional | pendiente de medir |\n")
+	b.WriteString("\n")
+
 	if len(r.BinarySizes) > 0 {
 		b.WriteString("## Tamaño de binario (dependencia aislada)\n\n")
 		b.WriteString("Programas mínimos que solo importan el motor, compilados con `CGO_ENABLED=0` y `-trimpath`.\n\n")

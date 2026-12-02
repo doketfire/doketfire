@@ -1,6 +1,6 @@
 {
   "environment": {
-    "generated_at": "2026-11-26T03:16:44Z",
+    "generated_at": "2026-12-02T18:44:14Z",
     "go_version": "go1.27.3",
     "goos": "windows",
     "goarch": "amd64",
@@ -22,52 +22,52 @@
     {
       "engine": "bbolt",
       "records": 100000,
-      "open_ms": 5.4235,
-      "seed_ms": 4272.7215,
-      "seed_rows_per_sec": 23404.28693983448,
+      "open_ms": 10.7301,
+      "seed_ms": 2021.1743,
+      "seed_rows_per_sec": 49476.188174369716,
       "workloads": [
         {
           "name": "point_get",
           "n": 2000,
-          "p50_ms": 0.0119,
-          "p95_ms": 0.0616,
-          "p99_ms": 0.1343,
-          "mean_ms": 0.01954,
-          "ops_per_sec": 51177.072671443195
+          "p50_ms": 0.0061,
+          "p95_ms": 0.0091,
+          "p99_ms": 0.016,
+          "mean_ms": 0.006968,
+          "ops_per_sec": 143513.20321469576
         },
         {
           "name": "list_published",
           "n": 500,
-          "p50_ms": 0.1263,
-          "p95_ms": 0.5313,
-          "p99_ms": 1.3342,
-          "mean_ms": 0.193717,
-          "ops_per_sec": 5162.169556621257
+          "p50_ms": 0.0602,
+          "p95_ms": 0.0986,
+          "p99_ms": 0.1595,
+          "mean_ms": 0.064059,
+          "ops_per_sec": 15610.608969855914
         },
         {
           "name": "count_published",
           "n": 50,
-          "p50_ms": 4.8828,
-          "p95_ms": 8.1191,
-          "p99_ms": 8.9046,
-          "mean_ms": 5.138148,
-          "ops_per_sec": 194.6226539212183
+          "p50_ms": 2.0419,
+          "p95_ms": 3.5555,
+          "p99_ms": 4.7255,
+          "mean_ms": 2.26433,
+          "ops_per_sec": 441.631740956486
         },
         {
           "name": "update_title",
           "n": 500,
-          "p50_ms": 2.4257,
-          "p95_ms": 5.0101,
-          "p99_ms": 7.3869,
-          "mean_ms": 2.834618,
-          "ops_per_sec": 352.78122131447697
+          "p50_ms": 0.7986,
+          "p95_ms": 1.4833,
+          "p99_ms": 1.897,
+          "mean_ms": 0.903021,
+          "ops_per_sec": 1107.3939587229977
         }
       ],
-      "heap_alloc_bytes": 1024696,
-      "heap_sys_bytes": 117243904,
-      "sys_bytes": 126177280,
-      "total_alloc_bytes": 916472400,
-      "rss_bytes": 174993408,
+      "heap_alloc_bytes": 1025976,
+      "heap_sys_bytes": 121438208,
+      "sys_bytes": 130117632,
+      "total_alloc_bytes": 916731000,
+      "rss_bytes": 172457984,
       "disk_bytes": 268435456,
       "num_gc": 21,
       "go_version": "go1.27.3",
@@ -78,52 +78,52 @@
     {
       "engine": "sqlite",
       "records": 100000,
-      "open_ms": 14.9429,
-      "seed_ms": 14159.4832,
-      "seed_rows_per_sec": 7062.404650474814,
+      "open_ms": 6.6869,
+      "seed_ms": 5681.7106,
+      "seed_rows_per_sec": 17600.333251749922,
       "workloads": [
         {
           "name": "point_get",
           "n": 2000,
-          "p50_ms": 0.1333,
-          "p95_ms": 0.5272,
-          "p99_ms": 1.2532,
-          "mean_ms": 0.203539,
-          "ops_per_sec": 4913.063344125696
+          "p50_ms": 0.0588,
+          "p95_ms": 0.0856,
+          "p99_ms": 0.1388,
+          "mean_ms": 0.063056,
+          "ops_per_sec": 15858.919056077139
         },
         {
           "name": "list_published",
           "n": 500,
-          "p50_ms": 0.4037,
-          "p95_ms": 1.7558,
-          "p99_ms": 3.1957,
-          "mean_ms": 0.593569,
-          "ops_per_sec": 1684.7241011575738
+          "p50_ms": 0.1656,
+          "p95_ms": 0.2282,
+          "p99_ms": 0.3495,
+          "mean_ms": 0.173595,
+          "ops_per_sec": 5760.5345776088025
         },
         {
           "name": "count_published",
           "n": 50,
-          "p50_ms": 12.4617,
-          "p95_ms": 19.8086,
-          "p99_ms": 27.6016,
-          "mean_ms": 12.62898,
-          "ops_per_sec": 79.18295856039046
+          "p50_ms": 3.533,
+          "p95_ms": 4.9355,
+          "p99_ms": 6.586,
+          "mean_ms": 3.674158,
+          "ops_per_sec": 272.1712022183042
         },
         {
           "name": "update_title",
           "n": 500,
-          "p50_ms": 0.1871,
-          "p95_ms": 1.0174,
-          "p99_ms": 2.9451,
-          "mean_ms": 0.33218,
-          "ops_per_sec": 3010.4160394966584
+          "p50_ms": 0.0686,
+          "p95_ms": 0.1047,
+          "p99_ms": 0.1607,
+          "mean_ms": 0.074062,
+          "ops_per_sec": 13502.200858739974
         }
       ],
-      "heap_alloc_bytes": 633976,
-      "heap_sys_bytes": 105447424,
-      "sys_bytes": 116338688,
-      "total_alloc_bytes": 194810440,
-      "rss_bytes": 126447616,
+      "heap_alloc_bytes": 651824,
+      "heap_sys_bytes": 105021440,
+      "sys_bytes": 116346880,
+      "total_alloc_bytes": 194836096,
+      "rss_bytes": 126050304,
       "disk_bytes": 61973664,
       "num_gc": 7,
       "go_version": "go1.27.3",
@@ -135,34 +135,11 @@
   "binary_sizes": [
     {
       "name": "bbolt-only",
-      "bytes": 3606528
+      "bytes": 3607040
     },
     {
       "name": "sqlite-only",
-      "bytes": 9889280
-    }
-  ],
-  "cross_compile": [
-    {
-      "goos": "linux",
-      "goarch": "amd64",
-      "ok": true,
-      "duration_ms": 3440.8169,
-      "bytes": 12345119
-    },
-    {
-      "goos": "linux",
-      "goarch": "arm64",
-      "ok": true,
-      "duration_ms": 2404.8092,
-      "bytes": 11810790
-    },
-    {
-      "goos": "darwin",
-      "goarch": "arm64",
-      "ok": true,
-      "duration_ms": 1978.2771,
-      "bytes": 11756274
+      "bytes": 9889792
     }
   ]
 }
