@@ -30,6 +30,11 @@ func augmentOpenAPI(doc []byte) []byte {
 			paths[path] = ops
 		}
 	}
+	for path, ops := range systemOpenAPIPaths() {
+		if _, exists := paths[path]; !exists {
+			paths[path] = ops
+		}
+	}
 
 	components, ok := root["components"].(map[string]any)
 	if !ok {
@@ -71,6 +76,9 @@ func authOpenAPIPaths() map[string]any {
 		},
 		"/api/auth/refresh": map[string]any{
 			"post": operation("refresh", "Rotate a refresh token", []string{"auth"}, ok),
+		},
+		"/api/auth/logout": map[string]any{
+			"post": operation("logout", "Revoke a refresh token session (idempotent)", []string{"auth"}, ok),
 		},
 		"/api/auth/me": map[string]any{
 			"get": securedOperation("me", "Current principal", []string{"auth"}, ok, secured),
@@ -123,6 +131,21 @@ func realtimeOpenAPIPaths() map[string]any {
 		},
 		"/api/realtime/subscriptions": map[string]any{
 			"post": securedOperation("realtimeSubscribe", "Install realtime subscriptions", []string{"realtime"}, noContent, secured),
+		},
+	}
+}
+
+func systemOpenAPIPaths() map[string]any {
+	ok := map[string]any{"200": map[string]any{"description": "OK"}}
+	return map[string]any{
+		"/api/health": map[string]any{
+			"get": operation("health", "Health check", []string{"system"}, ok),
+		},
+		"/api/ready": map[string]any{
+			"get": operation("ready", "Readiness check (database ping)", []string{"system"}, ok),
+		},
+		"/api/collections": map[string]any{
+			"get": operation("listCollections", "List collections in schema", []string{"collections"}, ok),
 		},
 	}
 }
