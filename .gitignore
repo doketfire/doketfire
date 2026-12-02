@@ -12,6 +12,7 @@
 # Runtime data
 /dp_data/
 /data/
+/examples/*/data/
 *.db
 *.db.pre-*
 *.db-shm

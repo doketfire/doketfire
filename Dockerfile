@@ -31,6 +31,10 @@ COPY --from=build /out/doketfire /usr/local/bin/doketfire
 
 USER doketfire
 WORKDIR /data
+ENV DOKET_HTTP=0.0.0.0:8090 \
+    DOKET_SCHEMA=/data/doketfire.yaml \
+    DOKET_DB_PATH=/data/app.db \
+    DOKET_STORAGE_LOCAL_DIR=/data/files
 VOLUME ["/data"]
 EXPOSE 8090
 
@@ -38,4 +42,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8090/api/health >/dev/null || exit 1
 
 ENTRYPOINT ["doketfire"]
-CMD ["serve", "--dir=/data", "--http=0.0.0.0:8090"]
+CMD ["serve"]

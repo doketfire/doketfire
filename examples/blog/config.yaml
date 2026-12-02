@@ -1,0 +1,15 @@
+# Optional runtime configuration for the blog example.
+# The schema lives in doketfire.yaml; this file only configures the server.
+schema_path: doketfire.yaml
+server:
+  addr: 127.0.0.1:8090
+  cors: ["*"]
+database:
+  engine: sqlite
+  path: ./data/app.db
+auth:
+  providers: ["password"]
+  roles: ["anon", "user", "admin"]
+storage:
+  driver: local
+  local_dir: ./data/files

@@ -342,6 +342,29 @@ func TestOpenWriteLockWaitAndRollback(t *testing.T) {
 	}
 }
 
+func TestOpenCreatesParentDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "data", "nested")
+	path := filepath.Join(dir, "app.db")
+	db, err := Open(context.Background(), Options{Path: path})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat parent directory: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%s is not a directory", dir)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("stat database: %v", err)
+	}
+}
+
 func TestOpenCanceledContext(t *testing.T) {
 	t.Parallel()
 

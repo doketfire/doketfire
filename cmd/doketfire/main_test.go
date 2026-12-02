@@ -96,6 +96,20 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	}
 }
 
+func TestConfigPathDefaultsToNoFile(t *testing.T) {
+	t.Setenv("DOKET_CONFIG", "")
+	if got := configPath(nil); got != "" {
+		t.Fatalf("default config path = %q, want empty (schema + defaults)", got)
+	}
+	t.Setenv("DOKET_CONFIG", "./custom.yaml")
+	if got := configPath(nil); got != "./custom.yaml" {
+		t.Fatalf("DOKET_CONFIG path = %q, want ./custom.yaml", got)
+	}
+	if got := configPath([]string{"-config", "./explicit.yaml"}); got != "./explicit.yaml" {
+		t.Fatalf("explicit config path = %q", got)
+	}
+}
+
 func TestEnvOr(t *testing.T) {
 	t.Setenv("TEST_DK_VAR", "hello")
 	if got := envOr("TEST_DK_VAR", "default"); got != "hello" {

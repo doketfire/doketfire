@@ -74,7 +74,7 @@ func serveCommand(args []string) error {
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfgPath, "config", cfgPath, "path to the runtime YAML config")
+	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -97,7 +97,10 @@ func serveCommand(args []string) error {
 }
 
 func configPath(args []string) string {
-	path := envOr("DOKET_CONFIG", "./doketfire.yaml")
+	// doketfire.yaml is the declarative schema. Runtime settings come from
+	// flags, DOKET_* variables and an optional YAML file selected with
+	// -config/DOKET_CONFIG; never from the schema file itself.
+	path := envOr("DOKET_CONFIG", "")
 	for i, arg := range args {
 		switch {
 		case arg == "-config" || arg == "--config":
@@ -126,7 +129,7 @@ func backupCommand(args []string) error {
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfgPath, "config", cfgPath, "path to the runtime YAML config")
+	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
 	fs.StringVar(&dst, "out", dst, "destination SQLite backup file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -178,7 +181,7 @@ func restoreCommand(args []string) error {
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfgPath, "config", cfgPath, "path to the runtime YAML config")
+	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
 	fs.StringVar(&src, "in", src, "source SQLite backup file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -242,7 +245,7 @@ func superuserCommand(args []string) error {
 	cfgPath := configPath(args)
 	fs := flag.NewFlagSet("superuser", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfgPath, "config", cfgPath, "path to the runtime YAML config")
+	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
 	fs.StringVar(&email, "email", email, "administrator email (or DOKET_EMAIL)")
 	fs.StringVar(&password, "password", password, "administrator password (or DOKET_PASSWORD)")
 	fs.StringVar(&role, "role", role, "administrator role")

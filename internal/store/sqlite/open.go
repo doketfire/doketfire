@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -39,6 +40,11 @@ func Open(ctx context.Context, opts Options) (*sql.DB, error) {
 	opts, err := normalize(opts)
 	if err != nil {
 		return nil, err
+	}
+	if dir := filepath.Dir(opts.Path); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("sqlite: create database directory %q: %w", dir, err)
+		}
 	}
 
 	db, err := sql.Open("sqlite", dsn(opts))

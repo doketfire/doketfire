@@ -3,213 +3,267 @@
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8.svg?style=flat-square&logo=go)](https://golang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Embedded UI](https://img.shields.io/badge/ui-Svelte_5-FF3E00.svg?style=flat-square&logo=svelte)](ui)
-[![Database](https://img.shields.io/badge/storage-Bbolt-333333.svg?style=flat-square)](https://github.com/etcd-io/bbolt)
+[![Database](https://img.shields.io/badge/storage-SQLite-003B57.svg?style=flat-square&logo=sqlite)](https://sqlite.org)
 
-**Doketfire** is an open-source, self-hosted Backend-as-a-Service (BaaS) packaged in a **single Go binary**. It provides a document database powered by embedded [Bbolt](https://github.com/etcd-io/bbolt), a full REST API, JWT authentication with session rotation, CEL access control, real-time Server-Sent Events (SSE), local file storage, and an embedded administrative dashboard.
+**Doketfire** is an open-source, self-hosted Backend-as-a-Service (BaaS) packaged in a **single Go binary**. It pairs an embedded SQLite database with a declarative schema, a document-oriented REST API, JWT authentication, CEL access rules, real-time SSE, local file storage, and an embedded Svelte 5 admin panel.
 
-**Zero external dependencies**: One binary, one database file, and one admin panel.
+**Zero external dependencies**: one binary, one database file, one admin panel.
 
 ---
 
 ## Highlights
 
-- **Single Binary**: Self-contained server, database engine, static asset hosting, and admin UI.
-- **Embedded Storage**: ACID-compliant key-value document store using Bbolt; no external database servers to manage.
-- **Dynamic Collections**: Schemas with field-level validation, multi-field indexes, and relational cascades.
-- **Expressive REST API**: Rich querying (`filter`, `sort`, `fields`, `include`), cursor pagination, server-side aggregations, and atomic multi-document transactions.
-- **CEL Security Rules**: Granular authorization powered by Google's Common Expression Language (CEL).
-- **Real-Time SSE**: Built-in Server-Sent Events stream for instant updates on document mutations.
-- **Robust Auth**: HS256 JWTs, rotating refresh tokens, session family revocation, and superuser accounts.
-- **Embedded Admin Dashboard**: Responsive, secure web UI built with Svelte 5 and embedded directly at `/_/`.
-- **Operational Tooling**: Built-in CLI commands for online backups, atomic restore, compaction, integrity checks, and index rebuilding.
+- **Single binary, pure Go**: no CGO, no external database or broker in the default build.
+- **Declarative schema**: tables, fields, indexes, rules and realtime flags live in `doketfire.yaml` and are applied through versioned migrations. The panel never creates tables or columns at runtime.
+- **Document API**: collection records with `filter`, `sort`, `fields`, cursor pagination, optimistic concurrency (`version`), transactional batches, counts and aggregations.
+- **Auth built in**: Argon2id passwords, HS256 JWTs, rotating refresh tokens with session-family revocation, GitHub/Google OAuth, API keys, and `admin`/`superuser` roles.
+- **CEL authorization**: deny-by-default rules per collection and action, applied before pagination, counting or aggregation. Column rules can hide individual fields.
+- **Realtime**: transactional outbox (`_dk_changes`) plus SSE, with replay, retention and per-event authorization.
+- **Local files**: checksummed uploads and metadata in `_dk_files`, with quotas and record-scoped endpoints.
+- **Admin panel**: embedded at `/_/` with collections, users, sessions, files, settings, request logs, rules tester and maintenance actions.
+- **Operational CLI**: `serve`, `check`, `superuser`, `backup` and `restore`.
 
 ---
 
 ## Quick Start
 
-### 1. Build and Run
+Requirements: Go 1.26+ and [Bun](https://bun.sh) to build the embedded panel.
 
 ```bash
-# Build the frontend embedded in the binary
+# Build the embedded panel.
 cd ui
 bun install --frozen-lockfile
 bun run build
 cd ..
 
-# Build the binary
+# Build the binary.
 go build -o doketfire ./cmd/doketfire
 
-# Start the server (defaults to ./data on 0.0.0.0:8090)
-./doketfire serve --dir=./data --http=127.0.0.1:8090
+# examples/blog has doketfire.yaml (schema) and config.yaml (runtime settings).
+cd examples/blog
+../../doketfire check -config config.yaml
+../../doketfire superuser -config config.yaml -email admin@example.com -password 'a-long-password'
+../../doketfire serve -config config.yaml
 ```
 
-### 2. Create Initial Superuser
+Create the first administrator with the `superuser` command above, then sign in at `http://127.0.0.1:8090/_/`.
 
-Open **`http://127.0.0.1:8090/_/`** in your browser to complete the initial setup, or create the first superuser directly via the CLI:
+- **Admin panel**: `http://127.0.0.1:8090/_/`
+- **REST API**: `http://127.0.0.1:8090/api/`
+- **Health check**: `http://127.0.0.1:8090/api/health`
 
-```bash
-./doketfire superuser create --dir=./data admin@example.com "secure-password"
+The binary also works without `-config`: it uses safe defaults and reads the schema from `./doketfire.yaml`.
+
+---
+
+## Schema
+
+`doketfire.yaml` is the single source of truth for collections. It contains only `version`, `project` and `tables`; runtime settings belong in `config.yaml` or `DOKET_*` variables.
+
+```yaml
+version: 1
+project: blog
+
+tables:
+  posts:
+    fields:
+      title:     { type: text, required: true, max: 200 }
+      body:      { type: text }
+      published: { type: boolean, default: false }
+
+    indexes:
+      - fields: [published, created_at]
+
+    permissions:
+      list:   "true"
+      read:   "true"
+      create: "request.auth != null"
+      update: "request.auth != null && request.auth.role == 'admin'"
+      delete: "request.auth != null && request.auth.role == 'admin'"
+
+    realtime: true
 ```
 
-Once running:
-- **Admin Dashboard**: `http://127.0.0.1:8090/_/`
-- **REST API Base**: `http://127.0.0.1:8090/api/`
-- **Health Check**: `http://127.0.0.1:8090/api/health`
+- `id`, `created_at`, `updated_at` and `version` are system columns; do not declare them.
+- Omitted or empty rules deny access by default. `"true"` makes an action public. Superusers bypass CEL rules.
+- Schema changes are applied from the YAML at startup; there is no runtime DDL from the panel or API.
 
 ---
 
 ## API Usage
 
-### Create a Record
+Log in to obtain an access token:
+
+```bash
+TOKEN=$(curl -s http://127.0.0.1:8090/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"a-long-password"}' \
+  | jq -r '.tokens.access_token')
+```
+
+Create a record:
 
 ```bash
 curl -X POST http://127.0.0.1:8090/api/collections/posts/records \
-  -H "Authorization: Bearer <TOKEN>" \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-    "title": "Getting Started with Doketfire",
-    "published": true,
-    "tags": ["database", "go"]
-  }'
+  -d '{"title":"Getting Started with Doketfire","published":true}'
 ```
 
-### Query Records
-
-Filter using an expressive query syntax, sort fields, and paginate with opaque cursors:
+Query records:
 
 ```bash
 curl -G http://127.0.0.1:8090/api/collections/posts/records \
-  -H "Authorization: Bearer <TOKEN>" \
-  --data-urlencode 'filter=published = true && tags contains "go"' \
-  --data-urlencode 'sort=-created,title' \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'filter=published = true' \
+  --data-urlencode 'sort=-created_at' \
   --data-urlencode 'limit=20'
 ```
 
-### Real-Time Subscriptions (SSE)
+List responses use `records` and an opaque cursor:
 
-Subscribe to real-time events over a single HTTP connection:
+```json
+{
+  "records": [{ "id": "01J...", "title": "...", "published": true }],
+  "next_cursor": "eyJ..."
+}
+```
+
+Count and aggregate visible records:
+
+```bash
+curl -G http://127.0.0.1:8090/api/collections/posts/records/count \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -G http://127.0.0.1:8090/api/collections/posts/records/aggregate \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'function=count'
+```
+
+Subscribe to real-time events:
 
 ```bash
 curl -N http://127.0.0.1:8090/api/realtime \
-  -H "Authorization: Bearer <TOKEN>" \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Accept: text/event-stream"
 ```
 
-Events are streamed as records are created, updated, or deleted:
+Events are written to the outbox as records change and are replayed from `Last-Event-ID` when possible:
 
 ```text
 id: 1042
 event: posts
-data: {"seq":1042,"action":"create","collection":"posts","id":"01JB...","record":{...}}
+data: {"seq":1042,"action":"create","collection":"posts","id":"01J...","record":{...}}
 ```
 
 ---
 
-## Security Rules (CEL)
-
-Control record-level access using Google's [CEL (Common Expression Language)](https://github.com/google/cel-spec). Define rules per action (`list`, `view`, `create`, `update`, `delete`):
-
-```json
-{
-  "rules": {
-    "list": "true",
-    "view": "true",
-    "create": "request.auth != null",
-    "update": "request.auth != null && resource.author == request.auth.id",
-    "delete": "request.auth != null && resource.author == request.auth.id"
-  }
-}
-```
-
-- **Empty / omitted rule**: Restricted to superusers only.
-- `"true"`: Publicly accessible.
-- Superusers always bypass CEL rules.
-
----
-
-## CLI Reference
+## CLI
 
 ```text
-Usage:
-  doketfire serve [flags]                       Run the HTTP/HTTPS server
-  doketfire superuser create <email> <pwd>      Create a superuser account
-  doketfire backup [--dir=DIR] [--out=DIR]      Create a database snapshot backup
-  doketfire restore [--dir=DIR] <file>          Atomically restore database from backup
-  doketfire compact [--dir=DIR]                 Reclaim unused space and compact Bbolt file
-  doketfire check [--dir=DIR]                   Validate schema integrity and Bbolt pages
-  doketfire reindex [--dir=DIR] <col> [idx]     Rebuild collection index(es)
-  doketfire version                             Show version information
+doketfire serve     [-config FILE]                  run the HTTP server
+doketfire check     [-config FILE]                  validate config, schema and database
+doketfire superuser [-config FILE] -email E -password P [-role admin|superuser]
+doketfire backup    [-config FILE] [-out FILE]       write a consistent SQLite backup
+doketfire restore   [-config FILE] [-in FILE]        restore a SQLite backup (server stopped)
+doketfire version                                   print the binary version
+doketfire help                                      print usage
 ```
+
+`-config` points to an optional runtime YAML file. When omitted, Doketfire uses defaults plus `DOKET_*` environment variables.
 
 ---
 
 ## Configuration
 
-Settings can be specified via command-line flags or environment variables:
+`doketfire.yaml` is **schema only** and never carries runtime settings. Runtime configuration comes from three layers, in order of precedence:
 
-| Flag | Environment Variable | Default | Description |
-| --- | --- | --- | --- |
-| `--dir` | `DOKET_DIR` | `./data` | Path to storage directory |
-| `--http` | `DOKET_HTTP` | `0.0.0.0:8090` | HTTP listen address |
-| `--https` | `DOKET_HTTPS_DOMAIN` | *(empty)* | Domain for automatic Let's Encrypt TLS |
-| `--tls-cert` | `DOKET_TLS_CERT` | *(empty)* | Custom TLS certificate file |
-| `--tls-key` | `DOKET_TLS_KEY` | *(empty)* | Custom TLS private key file |
-| `--cors` | `DOKET_CORS` | *(empty)* | Allowed CORS origins (comma-separated or `*`) |
-| `--read-only` | `DOKET_READ_ONLY` | `false` | Open database in read-only mode |
-| `--strict-indexes` | `DOKET_STRICT_INDEXES` | `false` | Reject queries that cannot use an index |
-| `--max-body` | `DOKET_MAX_BODY` | `2097152` | Maximum JSON request body (2 MiB) |
-| `--max-upload` | `DOKET_MAX_UPLOAD` | `26214400` | Maximum file upload size (25 MiB) |
-| `--log-level` | `DOKET_LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
+1. An explicit CLI flag.
+2. A `DOKET_*` environment variable.
+3. The compiled default.
 
-`DOKET_*` is the canonical prefix. `DOCPOCKET_*` is accepted as a legacy alias for one release.
+An optional YAML file (`-config config.yaml` or `DOKET_CONFIG`) can set the same values:
+
+```yaml
+schema_path: doketfire.yaml
+server:
+  addr: 127.0.0.1:8090
+  cors: ["https://app.example.com"]
+  trust_proxy: false
+database:
+  engine: sqlite
+  path: ./data/app.db
+auth:
+  providers: ["password"]
+  roles: ["anon", "user", "admin"]
+storage:
+  driver: local
+  local_dir: ./data/files
+```
+
+Common environment variables:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DOKET_CONFIG` | *(empty)* | Optional runtime YAML file |
+| `DOKET_SCHEMA` | `doketfire.yaml` | Declarative schema path |
+| `DOKET_HTTP` | `127.0.0.1:8090` | HTTP listen address |
+| `DOKET_CORS` | *(empty)* | Comma-separated origins, or `*` |
+| `DOKET_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` behind a reverse proxy |
+| `DOKET_DB_PATH` | `./data/app.db` | SQLite database file |
+| `DOKET_STORAGE_LOCAL_DIR` | `./data/files` | Local file storage directory |
+| `DOKET_AUTH_JWT_SECRET` | generated | JWT signing secret |
+| `DOKET_AUTH_ACCESS_TTL` | `15m` | Access-token lifetime |
+| `DOKET_AUTH_REFRESH_TTL` | `720h` | Refresh-token lifetime |
+| `DOKET_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+
+Panel settings such as the title, CORS origins, authentication rate limit and log retention are stored in `_dk_settings` and can be edited at `/_/` under **Ajustes**.
 
 ---
 
-## Docker Deployment
+## Docker
 
-Run with Docker using a persistent volume for the data directory:
-
-```bash
-docker run -d \
-  --name doketfire \
-  -p 8090:8090 \
-  -v doketfire_data:/data \
-  ghcr.io/doketfire/doketfire:latest
-```
-
-Create a superuser inside the container:
-
-```bash
-docker exec -it doketfire doketfire superuser create --dir=/data admin@example.com "secure-password"
-```
-
-Or build the image locally with the provided [Dockerfile](Dockerfile):
+Build the image from the repo root:
 
 ```bash
 docker build -t doketfire .
+```
+
+Then run it from a directory that contains your `doketfire.yaml` schema (for example `examples/blog`):
+
+```bash
+docker run -d --name doketfire \
+  -p 8090:8090 \
+  -v "$PWD/doketfire.yaml:/config/doketfire.yaml:ro" \
+  -e DOKET_SCHEMA=/config/doketfire.yaml \
+  -v doketfire_data:/data \
+  doketfire
+```
+
+The container runs as an unprivileged user and stores SQLite and uploads under `/data`. Create an administrator inside the container:
+
+```bash
+docker exec -it doketfire doketfire superuser \
+  -email admin@example.com -password 'a-long-password'
 ```
 
 ---
 
 ## Development
 
-Requirements:
-- **Go 1.26+** (for the backend server)
-- **Bun** (to build the embedded UI before building or testing Go)
-
 ```bash
-# Prepare the embedded frontend (ui/build/ is generated and git-ignored)
+# Rebuild the embedded UI (only needed after changing ui/).
 cd ui
 bun install --frozen-lockfile
 bun run build
 cd ..
 
-# Run backend tests
+# Run the Go suite.
 go test ./...
-
-# Rebuild server with newly built UI assets
-go build -o doketfire ./cmd/doketfire
+go vet ./...
 ```
+
+The UI build is generated into `ui/build/` and embedded into the binary; it is not committed.
 
 ---
 
