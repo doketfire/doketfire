@@ -75,7 +75,9 @@
         },
       });
       fromSettings(data);
-      document.title = `${data.title || 'Doketfire'} — Panel de administración`;
+      globalThis.dispatchEvent?.(
+        new CustomEvent('dp:settings-changed', { detail: { title: data.title } })
+      );
       notify('Ajustes guardados.', 'success');
     } catch (err) {
       notify(errorMessage(err), 'error');

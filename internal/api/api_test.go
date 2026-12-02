@@ -42,6 +42,7 @@ type testEnv struct {
 	schema  *schema.Schema
 	query   *query.Service
 	auth    *auth.Service
+	admin   *admin.Service
 }
 
 func newTestEnv(t *testing.T, deps Deps) *testEnv {
@@ -108,6 +109,7 @@ func (e *testEnv) useAuth(t *testing.T) {
 		t.Fatalf("New with auth: %v", err)
 	}
 	e.handler = h
+	e.admin = adminSvc
 }
 
 func (e *testEnv) request(t *testing.T, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {

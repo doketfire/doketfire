@@ -165,6 +165,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		OpenAPI:     document,
 		Config: api.Config{
 			MaxBodyBytes:   1 << 20,
+			TrustProxy:     cfg.Server.TrustProxy,
 			AllowedOrigins: cfg.Server.CORS,
 		},
 		Logger: logger,

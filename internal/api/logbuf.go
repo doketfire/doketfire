@@ -154,13 +154,28 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 			Status:     status,
 			Bytes:      recorder.bytes,
 			DurationMS: float64(time.Since(start).Microseconds()) / 1000,
-			IP:         clientIP(r),
+			IP:         s.clientIP(r),
 			RequestID:  RequestID(r.Context()),
 		})
 	})
 }
 
-func clientIP(r *http.Request) string {
+// clientIP returns the caller identity used by request logs and auth rate
+// limiting. X-Forwarded-For is honored only when the server is explicitly
+// configured behind a trusted reverse proxy; otherwise the transport peer is
+// authoritative and clients cannot spoof their identity.
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		return forwardedClientIP(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func forwardedClientIP(r *http.Request) string {
 	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
 		if first, _, ok := strings.Cut(forwarded, ","); ok {
 			return strings.TrimSpace(first)

@@ -30,9 +30,13 @@ type Config struct {
 
 // ServerConfig configures the HTTP/TLS listener.
 type ServerConfig struct {
-	Addr string    `yaml:"addr"`
-	CORS []string  `yaml:"cors"`
-	TLS  TLSConfig `yaml:"tls"`
+	Addr string   `yaml:"addr"`
+	CORS []string `yaml:"cors"`
+	// TrustProxy makes the server use X-Forwarded-For for client identity
+	// (request logs and auth rate limiting). Enable it only behind a trusted
+	// reverse proxy; otherwise clients can spoof their address.
+	TrustProxy bool      `yaml:"trust_proxy"`
+	TLS        TLSConfig `yaml:"tls"`
 }
 
 // TLSConfig configures transport security.
@@ -243,6 +247,13 @@ func applyEnv(cfg *Config) error {
 	}
 	if v, ok := lookupEnv("DOKET_CORS", "DOCPOCKET_CORS"); ok {
 		cfg.Server.CORS = splitCSV(v)
+	}
+	if v, ok := lookupEnv("DOKET_TRUST_PROXY"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid DOKET_TRUST_PROXY %q: %w", v, err)
+		}
+		cfg.Server.TrustProxy = parsed
 	}
 	if v, ok := lookupEnv("DOKET_TLS_MODE"); ok {
 		cfg.Server.TLS.Mode = v

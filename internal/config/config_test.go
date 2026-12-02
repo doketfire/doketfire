@@ -99,6 +99,30 @@ observability:
 	}
 }
 
+func TestTrustProxyConfig(t *testing.T) {
+	cfg, err := Parse(strings.NewReader("server:\n  trust_proxy: true\n"))
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	if !cfg.Server.TrustProxy {
+		t.Fatal("trust_proxy from YAML was not applied")
+	}
+
+	t.Setenv("DOKET_TRUST_PROXY", "true")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if !cfg.Server.TrustProxy {
+		t.Fatal("DOKET_TRUST_PROXY was not applied")
+	}
+
+	t.Setenv("DOKET_TRUST_PROXY", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("invalid DOKET_TRUST_PROXY was accepted")
+	}
+}
+
 func TestLoadLegacyEnvAlias(t *testing.T) {
 	t.Setenv("DOKET_HTTP", "")
 	t.Setenv("DOCPOCKET_HTTP", "127.0.0.1:7777")

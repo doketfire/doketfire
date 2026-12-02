@@ -26,6 +26,7 @@
   let configured = $state(false)
   let authenticated = $state(false)
   let email = $state('')
+  let panelTitle = $state('Doketfire')
   let active = $state('overview')
   let theme = $state('auto')
   let health = $state(null)
@@ -93,11 +94,25 @@
 
   async function refreshHealth() {
     try {
-      health = await apiFetch('/api/health', { auth: false, timeoutMs: 6000 }).then(parseApiResponse)
+      const next = await apiFetch('/api/health', { auth: false, timeoutMs: 6000 }).then(parseApiResponse)
+      health = next
       healthError = false
+      applyPanelTitle(next?.title)
     } catch {
       healthError = true
     }
+  }
+
+  function applyPanelTitle(value) {
+    const next = typeof value === 'string' ? value.trim() : ''
+    panelTitle = next || 'Doketfire'
+    if (typeof document !== 'undefined') {
+      document.title = `${panelTitle} — Panel de administración`
+    }
+  }
+
+  function handleSettingsChanged(event) {
+    applyPanelTitle(event?.detail?.title)
   }
 
   async function onAuthenticated(session) {
@@ -147,12 +162,15 @@
       theme = localStorage.getItem('dp.theme') || 'auto'
     } catch {}
     applyTheme(theme)
+    applyPanelTitle(panelTitle)
     globalThis.addEventListener?.('dp:session-expired', handleSessionExpired)
+    globalThis.addEventListener?.('dp:settings-changed', handleSettingsChanged)
     boot()
     healthTimer = setInterval(refreshHealth, 30000)
     return () => {
       if (healthTimer) clearInterval(healthTimer)
       globalThis.removeEventListener?.('dp:session-expired', handleSessionExpired)
+      globalThis.removeEventListener?.('dp:settings-changed', handleSettingsChanged)
     }
   })
 </script>
@@ -161,7 +179,7 @@
   <header class="app-header">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">DK</span>
-      <span class="brand-name">Doketfire</span>
+      <span class="brand-name">{panelTitle}</span>
     </div>
     <div class="header-actions">
       {#if authenticated}
@@ -205,7 +223,7 @@
       </div>
     </main>
   {:else if !authenticated}
-    <Login setup={!configured} onSuccess={onAuthenticated} />
+    <Login setup={!configured} title={panelTitle} onSuccess={onAuthenticated} />
   {:else}
     <div class="app-body">
       <aside class="app-sidebar">

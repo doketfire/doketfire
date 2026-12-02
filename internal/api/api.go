@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -31,7 +33,14 @@ const DefaultMaxBodyBytes int64 = 1 << 20
 
 // Config controls HTTP-level limits and CORS.
 type Config struct {
-	MaxBodyBytes   int64
+	MaxBodyBytes int64
+	// AuthRateLimit is the fallback attempts-per-minute budget for login and
+	// registration when the admin service is not configured. Panel settings
+	// take precedence at runtime.
+	AuthRateLimit int
+	// TrustProxy makes client identity (logs and auth rate limiting) honor
+	// X-Forwarded-For. Enable it only behind a trusted reverse proxy.
+	TrustProxy     bool
 	AllowedOrigins []string
 }
 
@@ -75,6 +84,7 @@ type Server struct {
 	cfg             Config
 	logger          *slog.Logger
 	logs            *logBuffer
+	authLimiter     *authRateLimiter
 	originsMu       sync.RWMutex
 	origins         map[string]struct{}
 	allowAllOrigins bool
@@ -127,6 +137,7 @@ func New(deps Deps) (http.Handler, error) {
 		logger:      deps.Logger,
 		origins:     make(map[string]struct{}, len(cfg.AllowedOrigins)),
 		logs:        newLogBuffer(500),
+		authLimiter: newAuthRateLimiter(time.Minute),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -208,12 +219,19 @@ func New(deps Deps) (http.Handler, error) {
 		s.securityHeaders,
 		s.cors,
 		s.requestLogger,
+		s.rateLimit,
 		s.authenticate,
 	), nil
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	body := map[string]string{"status": "ok"}
+	if s.admin != nil {
+		if title := strings.TrimSpace(s.admin.Settings().Title); title != "" {
+			body["title"] = title
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {

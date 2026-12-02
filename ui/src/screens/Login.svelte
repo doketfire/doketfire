@@ -3,7 +3,7 @@
   import { notify } from '../lib/stores.js'
   import StateBlock from '../lib/components/StateBlock.svelte'
 
-  let { setup = false, onSuccess = null } = $props()
+  let { setup = false, title = 'Doketfire', onSuccess = null } = $props()
 
   let email = $state('')
   let password = $state('')
@@ -49,7 +49,12 @@
       password = ''
       await onSuccess?.(session)
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+      error =
+        err?.code === 'rate_limited'
+          ? 'Demasiados intentos de autenticación. Espera un minuto y vuelve a intentarlo.'
+          : err instanceof Error
+            ? err.message
+            : String(err)
       if (err?.code === 'setup_complete') {
         isSetup = false
         notify('El superusuario ya existe. Inicia sesión.', 'info')
@@ -70,7 +75,7 @@
       <p class="auth-subtitle">
         {isSetup
           ? 'Crea el primer superusuario de esta instancia.'
-          : 'Accede al panel de administración de Doketfire.'}
+          : `Accede al panel de administración de ${title}.`}
       </p>
     </div>
 
