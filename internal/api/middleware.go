@@ -62,13 +62,25 @@ func validRequestID(id string) bool {
 	return true
 }
 
-func (s *Server) securityHeaders(next http.Handler) http.Handler {
+// SecurityHeaders sets the baseline browser security headers. It is exported
+// so the application can apply the same policy to the embedded panel, which is
+// served outside the API router.
+func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; "+
+				"script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "+
+				"font-src 'self'; connect-src 'self'; form-action 'self'")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return SecurityHeaders(next)
 }
 
 // cors answers preflight requests and echoes a permitted origin. When no

@@ -386,9 +386,9 @@ func ensureSecret(cfg config.Config) (string, error) {
 
 // withUI serves the embedded Svelte panel and redirects the root to it. API
 // paths are handled by internal/api, so the panel and the API share one listener.
-func withUI(api http.Handler) http.Handler {
+func withUI(apiHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api)
+	mux.Handle("/api/", apiHandler)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -399,7 +399,7 @@ func withUI(api http.Handler) http.Handler {
 	mux.Handle("/_/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveUI(w, r, ui.FS())
 	}))
-	return mux
+	return api.SecurityHeaders(mux)
 }
 
 func serveUI(w http.ResponseWriter, r *http.Request, files fs.FS) {

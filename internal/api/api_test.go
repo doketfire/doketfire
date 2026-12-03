@@ -394,6 +394,38 @@ func TestOpenAPIEndpoint(t *testing.T) {
 	}
 }
 
+func TestSecurityHeaders(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Deps{})
+	rec := env.request(t, http.MethodGet, "/api/health", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health status = %d", rec.Code)
+	}
+	headers := map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy":        "no-referrer",
+		"X-Frame-Options":        "DENY",
+		"Permissions-Policy":     "camera=(), microphone=(), geolocation=()",
+	}
+	for name, want := range headers {
+		if got := rec.Header().Get(name); got != want {
+			t.Fatalf("%s = %q, want %q", name, got, want)
+		}
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, directive := range []string{
+		"default-src 'self'",
+		"frame-ancestors 'none'",
+		"object-src 'none'",
+		"script-src 'self'",
+		"connect-src 'self'",
+	} {
+		if !strings.Contains(csp, directive) {
+			t.Fatalf("Content-Security-Policy missing %q: %q", directive, csp)
+		}
+	}
+}
+
 func TestCORSAndAuthMiddleware(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, Deps{Config: Config{AllowedOrigins: []string{"https://example.test"}}})

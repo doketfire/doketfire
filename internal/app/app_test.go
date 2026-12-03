@@ -82,6 +82,12 @@ func TestNewWiresV1Services(t *testing.T) {
 	if ct := res.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("UI content type = %q", ct)
 	}
+	if csp := res.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("UI is missing the CSP: %q", csp)
+	}
+	if got := res.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("UI X-Frame-Options = %q", got)
+	}
 	assetPaths := regexp.MustCompile(`(?:src|href)="(/_/assets/[^"]+)"`).FindAllStringSubmatch(res.Body.String(), -1)
 	if len(assetPaths) == 0 {
 		t.Fatal("UI index does not reference any embedded assets")
