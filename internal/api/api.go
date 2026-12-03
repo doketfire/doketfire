@@ -44,7 +44,9 @@ type Config struct {
 	AuthRateLimit int
 	// TrustProxy makes client identity (logs and auth rate limiting) honor
 	// X-Forwarded-For. Enable it only behind a trusted reverse proxy.
-	TrustProxy     bool
+	TrustProxy bool
+	// Metrics exposes GET /metrics in Prometheus text format.
+	Metrics        bool
 	AllowedOrigins []string
 }
 
@@ -91,6 +93,7 @@ type Server struct {
 	logger          *slog.Logger
 	logs            *logBuffer
 	authLimiter     *authRateLimiter
+	metrics         *httpMetrics
 	originsMu       sync.RWMutex
 	origins         map[string]struct{}
 	allowAllOrigins bool
@@ -149,6 +152,9 @@ func New(deps Deps) (http.Handler, error) {
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
+	if cfg.Metrics {
+		s.metrics = newHTTPMetrics()
+	}
 	s.applyOrigins(cfg.AllowedOrigins)
 	if s.admin != nil {
 		settings := s.admin.Settings()
@@ -163,6 +169,9 @@ func New(deps Deps) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/ready", s.handleReady)
+	if s.metrics != nil {
+		mux.HandleFunc("GET /metrics", s.handleMetrics)
+	}
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPI)
 	mux.HandleFunc("GET /api/collections", s.handleCollections)
 	adminMux := http.NewServeMux()
@@ -223,7 +232,13 @@ func New(deps Deps) (http.Handler, error) {
 		mux.HandleFunc("DELETE /api/files/{id}", s.handleDeleteFile)
 	}
 
-	return chain(mux,
+	var root http.Handler = mux
+	if s.metrics != nil {
+		// Metrics wrap the mux itself so the handler observes the mux pattern
+		// and the request clones created by auth/request-ID middleware.
+		root = s.metrics.middleware(mux)
+	}
+	return chain(root,
 		s.recoverer,
 		s.requestID,
 		s.securityHeaders,

@@ -149,6 +149,19 @@ func systemOpenAPIPaths() map[string]any {
 		"/api/ready": map[string]any{
 			"get": operation("ready", "Readiness check (database ping)", []string{"system"}, ready),
 		},
+		"/metrics": map[string]any{
+			"get": operation("metrics", "Prometheus metrics (text exposition format)", []string{"system"},
+				map[string]any{
+					"200": map[string]any{
+						"description": "Metrics",
+						"content": map[string]any{
+							"text/plain": map[string]any{
+								"schema": map[string]any{"type": "string"},
+							},
+						},
+					},
+				}),
+		},
 		"/api/collections": map[string]any{
 			"get": securedOperation("listCollections", "List collections visible to the caller", []string{"collections"}, ok, secured),
 		},

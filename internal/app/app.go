@@ -167,6 +167,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		Config: api.Config{
 			MaxBodyBytes:   1 << 20,
 			TrustProxy:     cfg.Server.TrustProxy,
+			Metrics:        cfg.Observability.Metrics,
 			AllowedOrigins: cfg.Server.CORS,
 		},
 		Logger: logger,
@@ -389,6 +390,7 @@ func ensureSecret(cfg config.Config) (string, error) {
 func withUI(apiHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
+	mux.Handle("/metrics", apiHandler)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

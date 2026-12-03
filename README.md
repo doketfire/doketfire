@@ -51,6 +51,7 @@ Create the first administrator with the `superuser` command above, then sign in 
 - **Admin panel**: `http://127.0.0.1:8090/_/`
 - **REST API**: `http://127.0.0.1:8090/api/`
 - **Health check**: `http://127.0.0.1:8090/api/health`
+- **Metrics**: `http://127.0.0.1:8090/metrics` (Prometheus format; disable with `observability.metrics: false` or `DOKET_METRICS=false`)
 
 The binary also works without `-config`: it uses safe defaults and reads the schema from `./doketfire.yaml`.
 

@@ -100,6 +100,20 @@ func TestNewWiresV1Services(t *testing.T) {
 			t.Fatalf("UI asset %s status = %d", asset, res.Code)
 		}
 	}
+
+	res = httptest.NewRecorder()
+	app.Handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d, body %s", res.Code, res.Body.String())
+	}
+	metrics := res.Body.String()
+	if !strings.Contains(metrics, `route="/api/health"`) {
+		t.Fatalf("metrics missing the health request:\n%s", metrics)
+	}
+	if !strings.Contains(metrics, "doketfire_realtime_clients") ||
+		!strings.Contains(metrics, "doketfire_realtime_lag") {
+		t.Fatalf("metrics missing realtime gauges:\n%s", metrics)
+	}
 }
 
 func TestEnsureSecretGeneratesAndReusesLocalKey(t *testing.T) {

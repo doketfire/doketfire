@@ -80,7 +80,7 @@ func newRealtimeEnv(t *testing.T, principal authn.Principal, cfg realtime.Config
 		Auth:     &staticAuthenticator{principal: principal},
 		Policy:   engine,
 		Realtime: rt,
-		Config:   Config{AllowedOrigins: []string{"https://example.com"}},
+		Config:   Config{AllowedOrigins: []string{"https://example.com"}, Metrics: true},
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
