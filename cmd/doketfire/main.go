@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/doketfire/doketfire/internal/app"
 	"github.com/doketfire/doketfire/internal/auth"
@@ -32,6 +33,7 @@ commands:
   restore     restore a backup archive or legacy SQLite file (-in file)
   check       validate config, schema and database
   doctor      check integrity, drift, migrations, permissions and disk space
+  healthcheck probe a health endpoint (used by container healthchecks)
   superuser   create an administrator (-email, -password, -role)
   version     print the binary version
   help        print this message
@@ -65,6 +67,8 @@ func run(args []string) error {
 		return checkCommand(args[1:])
 	case "doctor":
 		return doctorCommand(args[1:])
+	case "healthcheck":
+		return healthcheckCommand(args[1:])
 	case "superuser":
 		return superuserCommand(args[1:])
 	default:

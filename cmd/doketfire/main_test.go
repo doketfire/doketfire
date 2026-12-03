@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +67,33 @@ func TestCheckAndSuperuserCommands(t *testing.T) {
 	}
 	if err := run([]string{"superuser", "-config", cfgPath}); err == nil {
 		t.Fatal("expected error for superuser without credentials")
+	}
+}
+
+func TestHealthcheckCommand(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/ready" {
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	if err := run([]string{"healthcheck", "-url", server.URL + "/api/ready"}); err != nil {
+		t.Fatalf("healthcheck: %v", err)
+	}
+
+	unhealthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unhealthy.Close()
+	if err := run([]string{"healthcheck", "-url", unhealthy.URL}); err == nil {
+		t.Fatal("expected healthcheck to fail on 503")
+	}
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if err := run([]string{"healthcheck", "-url", closedURL}); err == nil {
+		t.Fatal("expected healthcheck to fail on connection error")
 	}
 }
 

@@ -21,7 +21,7 @@
 - **Realtime**: transactional outbox (`_dk_changes`) plus SSE, with replay, retention and per-event authorization.
 - **Local files**: checksummed uploads and metadata in `_dk_files`, with quotas and record-scoped endpoints.
 - **Admin panel**: embedded at `/_/` with collections, users, sessions, files, settings, request logs, rules tester and maintenance actions.
-- **Operational CLI**: `serve`, `check`, `doctor`, `superuser`, `backup` and `restore`.
+- **Operational CLI**: `serve`, `check`, `doctor`, `healthcheck`, `superuser`, `backup` and `restore`.
 
 ---
 
@@ -164,6 +164,7 @@ data: {"seq":1042,"action":"create","collection":"posts","id":"01J...","record":
 doketfire serve     [-config FILE]                  run the HTTP server
 doketfire check     [-config FILE]                  validate config, schema and database
 doketfire doctor    [-config FILE]                  check integrity, drift, migrations, permissions and disk space
+doketfire healthcheck [-url URL]                    probe a health endpoint (containers)
 doketfire superuser [-config FILE] -email E -password P [-role admin|superuser]
 doketfire backup    [-config FILE] [-out FILE]       write a consistent SQLite backup
 doketfire restore   [-config FILE] [-in FILE]        restore a SQLite backup (server stopped)
@@ -241,7 +242,7 @@ docker run -d --name doketfire \
   doketfire
 ```
 
-The container runs as an unprivileged user and stores SQLite and uploads under `/data`. Create an administrator inside the container:
+The container runs on a distroless, unprivileged image and stores SQLite and uploads under `/data`. Its healthcheck calls `doketfire healthcheck` against `/api/ready`, so the container is marked unhealthy when the database cannot be reached. Create an administrator inside the container:
 
 ```bash
 docker exec -it doketfire doketfire superuser \
