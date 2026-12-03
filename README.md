@@ -21,7 +21,7 @@
 - **Realtime**: transactional outbox (`_dk_changes`) plus SSE, with replay, retention and per-event authorization.
 - **Local files**: checksummed uploads and metadata in `_dk_files`, with quotas and record-scoped endpoints.
 - **Admin panel**: embedded at `/_/` with collections, users, sessions, files, settings, request logs, rules tester and maintenance actions.
-- **Operational CLI**: `serve`, `check`, `superuser`, `backup` and `restore`.
+- **Operational CLI**: `serve`, `check`, `doctor`, `superuser`, `backup` and `restore`.
 
 ---
 
@@ -163,6 +163,7 @@ data: {"seq":1042,"action":"create","collection":"posts","id":"01J...","record":
 ```text
 doketfire serve     [-config FILE]                  run the HTTP server
 doketfire check     [-config FILE]                  validate config, schema and database
+doketfire doctor    [-config FILE]                  check integrity, drift, migrations, permissions and disk space
 doketfire superuser [-config FILE] -email E -password P [-role admin|superuser]
 doketfire backup    [-config FILE] [-out FILE]       write a consistent SQLite backup
 doketfire restore   [-config FILE] [-in FILE]        restore a SQLite backup (server stopped)

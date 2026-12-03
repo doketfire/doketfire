@@ -2,12 +2,15 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/doketfire/doketfire/internal/store/sqlite"
 )
 
 const testSchema = `
@@ -62,6 +65,64 @@ func TestCheckAndSuperuserCommands(t *testing.T) {
 	}
 	if err := run([]string{"superuser", "-config", cfgPath}); err == nil {
 		t.Fatal("expected error for superuser without credentials")
+	}
+}
+
+func TestDoctorHealthyProject(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+	if err := run([]string{"doctor", "-config", cfgPath}); err != nil {
+		t.Fatalf("doctor: %v", err)
+	}
+}
+
+func TestDoctorDetectsSchemaDrift(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+	db, err := sqlite.Open(context.Background(), sqlite.Options{Path: filepath.Join(dir, "app.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(), `DROP TABLE notes`); err != nil {
+		db.Close()
+		t.Fatalf("drop table: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+	if err := run([]string{"doctor", "-config", cfgPath}); err == nil {
+		t.Fatal("expected doctor to report schema drift")
+	}
+}
+
+func TestDoctorDetectsPendingMigrations(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+	db, err := sqlite.Open(context.Background(), sqlite.Options{Path: filepath.Join(dir, "app.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(), `DELETE FROM _dk_migrations WHERE version = 4`); err != nil {
+		db.Close()
+		t.Fatalf("delete migration: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+	if err := run([]string{"doctor", "-config", cfgPath}); err == nil {
+		t.Fatal("expected doctor to report a pending migration")
 	}
 }
 

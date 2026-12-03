@@ -31,6 +31,7 @@ commands:
   backup      create a logical backup archive (-out file)
   restore     restore a backup archive or legacy SQLite file (-in file)
   check       validate config, schema and database
+  doctor      check integrity, drift, migrations, permissions and disk space
   superuser   create an administrator (-email, -password, -role)
   version     print the binary version
   help        print this message
@@ -62,6 +63,8 @@ func run(args []string) error {
 		return restoreCommand(args[1:])
 	case "check":
 		return checkCommand(args[1:])
+	case "doctor":
+		return doctorCommand(args[1:])
 	case "superuser":
 		return superuserCommand(args[1:])
 	default:
