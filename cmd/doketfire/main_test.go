@@ -305,6 +305,39 @@ storage:
 	}
 }
 
+func TestRestoreLegacySQLiteFile(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, sqlite.Options{Path: filepath.Join(dir, "app.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	raw := filepath.Join(dir, "panel-backup.db")
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, raw); err != nil {
+		db.Close()
+		t.Fatalf("vacuum into: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+
+	if err := run([]string{"restore", "-config", cfgPath, "-in", raw}); err != nil {
+		t.Fatalf("restore raw SQLite file: %v", err)
+	}
+	if err := run([]string{"check", "-config", cfgPath}); err != nil {
+		t.Fatalf("check restored database: %v", err)
+	}
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err == nil {
+		t.Fatal("restored database must still contain the administrator")
+	}
+}
+
 func TestRestoreRejectsNonSQLiteInput(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath, _ := writeProject(t, dir, "app.db")

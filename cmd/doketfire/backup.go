@@ -242,15 +242,21 @@ func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
 		return nil
 	}
 
-	data, err := os.ReadFile(src)
+	// Stream legacy SQLite backups instead of loading the whole database into
+	// memory. Only a real SQLite database is accepted; falling back for
+	// arbitrary bytes would silently replace the live database with garbage
+	// when a .dkbackup archive is corrupt.
+	srcFile, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("read backup: %w", err)
 	}
-	// Only a real SQLite database is accepted as a legacy backup. Falling back
-	// for arbitrary bytes would silently replace the live database with
-	// garbage when a .dkbackup archive is corrupt.
-	if !bytes.HasPrefix(data, sqliteFileHeader) {
+	defer srcFile.Close()
+	header := make([]byte, len(sqliteFileHeader))
+	if _, err := io.ReadFull(srcFile, header); err != nil || !bytes.Equal(header, sqliteFileHeader) {
 		return fmt.Errorf("read backup %s: not a Doketfire backup archive or SQLite database: %w", src, zipErr)
+	}
+	if _, err := srcFile.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o700); err != nil {
 		return err
@@ -265,7 +271,7 @@ func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, srcFile); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -447,10 +453,11 @@ func validBackupFilePath(name string) bool {
 }
 
 func installFile(src, dst string, mode os.FileMode) error {
-	data, err := os.ReadFile(src)
+	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
+	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
@@ -464,7 +471,7 @@ func installFile(src, dst string, mode os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, in); err != nil {
 		tmp.Close()
 		return err
 	}

@@ -14,7 +14,7 @@ Este documento es la fuente de verdad de los presupuestos de release. Separa lo 
 | Cobertura authz | > 90 % | 90.9 % de sentencias | ✅ | `go test ./internal/policy -cover` |
 | RAM idle | < 100 MB | No medida | pendiente | Requiere instrumentar el proceso `serve` en reposo. |
 | SSE 1k conexiones p95 | < 250 ms | No medida | pendiente | Requiere un arnés de carga SSE con 1.000 conexiones. |
-| Restore completo | < 30 min | No medido | pendiente | Requiere un backup de tamaño representativo y un cronómetro. |
+| Restore completo | < 30 min | 5.4 s (127 MB DB + 16 MB archivos) | ✅ | Simulacro 2026-12-02: 100k posts + 300k comments, archivo `.dkbackup` de 56 MB, Windows 11 + SSD local, directorio de destino vacío. |
 
 ## Cómo reproducir las mediciones actuales
 
@@ -28,6 +28,8 @@ go test ./internal/policy -cover
 cd bench
 go run . -records 100000 -out RESULTS.md -json RESULTS.json
 ```
+
+El restore se midió con un backup de 56 MB (127 MB de SQLite con 100k posts y 300k comments, más 16 MB de archivos) restaurado en un directorio sin `data/`: 8.3 s de backup y 5.4 s de restore. No incluye el tiempo de arranque del servidor ni una verificación funcional completa, que se hizo aparte con `check`, `doctor` y consultas a la API.
 
 ## Reglas
 
