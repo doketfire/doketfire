@@ -17,7 +17,7 @@ cd doketfire
 go test ./internal/query -run '^$' -bench '^BenchmarkList10k$' -benchtime=3x
 go test ./internal/policy -cover
 cd bench
-go run . -engines sqlite -records 100000 -out RESULTS.md -json RESULTS.json
+go run . -records 100000 -out RESULTS.md -json RESULTS.json
 ```
 
 Una fila pendiente no se infiere desde otra métrica. Debe publicarse una medición propia antes de marcarla como verificada.

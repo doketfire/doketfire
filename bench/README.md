@@ -16,13 +16,13 @@ El dataset predeterminado contiene 100.000 registros con ULID, texto, booleanos 
 
 ```powershell
 cd bench
-go run . -engines sqlite -records 100000 -out RESULTS.md -json RESULTS.json
+go run . -records 100000 -out RESULTS.md -json RESULTS.json
 ```
 
 Ejecución corta:
 
 ```powershell
-go run . -engines sqlite -records 10000 -point-reads 200 -lists 100 -counts 10 -updates 100
+go run . -records 10000 -point-reads 200 -lists 100 -counts 10 -updates 100
 ```
 
 Los presupuestos de release y sus comandos de reproducción están en [BUDGETS.md](BUDGETS.md).

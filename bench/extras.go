@@ -42,9 +42,8 @@ func findModuleRoot() string {
 	}
 }
 
-// measureBinarySizes builds two minimal programs that only import the
-// storage engine under test. This isolates the dependency cost from the
-// benchmark harness itself.
+// measureBinarySizes builds a minimal program that only imports SQLite. This
+// isolates the dependency cost from the benchmark harness itself.
 func measureBinarySizes(ctx context.Context, outDir string) ([]BinarySize, error) {
 	root := findModuleRoot()
 	if root == "" {
@@ -55,7 +54,6 @@ func measureBinarySizes(ctx context.Context, outDir string) ([]BinarySize, error
 		name string
 		pkg  string
 	}{
-		{"bbolt-only", "./cmd/size-bbolt"},
 		{"sqlite-only", "./cmd/size-sqlite"},
 	}
 
@@ -80,7 +78,7 @@ func measureBinarySizes(ctx context.Context, outDir string) ([]BinarySize, error
 	return out, nil
 }
 
-// measureCrossCompile verifies that the benchmark binary (both engines)
+// measureCrossCompile verifies that the SQLite benchmark binary
 // builds for the platforms promised by the product with CGO disabled.
 func measureCrossCompile(ctx context.Context, outDir string) []CrossCompileResult {
 	root := findModuleRoot()

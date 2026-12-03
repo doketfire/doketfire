@@ -4,7 +4,6 @@ go 1.26.0
 
 require (
 	github.com/oklog/ulid/v2 v2.1.2
-	go.etcd.io/bbolt v1.5.0
 	modernc.org/sqlite v1.63.0
 )
 

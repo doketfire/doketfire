@@ -50,14 +50,10 @@ type EngineResult struct {
 }
 
 func newEngine(name string) (Engine, error) {
-	switch name {
-	case "bbolt":
-		return newBoltEngine(), nil
-	case "sqlite":
+	if name == "sqlite" {
 		return newSQLiteEngine(), nil
-	default:
-		return nil, fmt.Errorf("unknown engine %q (want bbolt or sqlite)", name)
 	}
+	return nil, fmt.Errorf("unknown engine %q (want sqlite)", name)
 }
 
 func runEngine(ctx context.Context, name string, cfg Config, records []Record) (EngineResult, error) {

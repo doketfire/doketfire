@@ -28,7 +28,7 @@ func TestReportBudgetSectionOnlyUsesMeasuredData(t *testing.T) {
 	if !strings.Contains(md, "BUDGETS.md") {
 		t.Fatal("generated report does not point to BUDGETS.md")
 	}
-	if !strings.Contains(md, "p95 lista indexada 100000 (sqlite)") {
+	if !strings.Contains(md, "p95 lista indexada 100000") {
 		t.Fatal("generated report does not include the measured list budget row")
 	}
 	if !strings.Contains(md, "Binario SQLite aislado") {

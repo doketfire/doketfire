@@ -23,7 +23,7 @@ type Record struct {
 }
 
 var titleWords = []string{
-	"doketfire", "sqlite", "bbolt", "schema", "migration", "realtime",
+	"doketfire", "sqlite", "schema", "migration", "realtime", "policy",
 	"authorization", "policy", "query", "storage", "backup", "replica",
 	"stream", "cursor", "record", "collection", "binary", "latency",
 }

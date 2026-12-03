@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -23,7 +22,6 @@ func main() {
 func run() error {
 	var (
 		cfg       Config
-		engines   string
 		out       string
 		jsonOut   string
 		child     bool
@@ -42,7 +40,6 @@ func run() error {
 	flag.IntVar(&cfg.Updates, "updates", 500, "updates per engine")
 	flag.IntVar(&cfg.Warmup, "warmup", 50, "warmup iterations per workload")
 	flag.DurationVar(&cfg.Timeout, "timeout", 30*time.Minute, "overall timeout")
-	flag.StringVar(&engines, "engines", "bbolt,sqlite", "comma-separated engines (bbolt, sqlite)")
 	flag.StringVar(&out, "out", "", "write the Markdown report to this path")
 	flag.StringVar(&jsonOut, "json", "", "write the combined JSON report to this path")
 	flag.BoolVar(&cfg.Keep, "keep", false, "keep temporary database files")
@@ -76,11 +73,6 @@ func run() error {
 		return runChild(ctx, engine, cfg, childJSON)
 	}
 
-	names := splitList(engines)
-	if len(names) == 0 {
-		return fmt.Errorf("-engines cannot be empty")
-	}
-
 	baseDir, err := os.MkdirTemp("", "doketfire-bench-*")
 	if err != nil {
 		return err
@@ -91,8 +83,8 @@ func run() error {
 		defer os.RemoveAll(baseDir)
 	}
 
-	results := make([]EngineResult, 0, len(names))
-	for _, name := range names {
+	results := make([]EngineResult, 0, 1)
+	for _, name := range []string{"sqlite"} {
 		fmt.Fprintf(os.Stderr, "bench: running %s (%d records)...\n", name, cfg.Records)
 
 		jsonPath := filepath.Join(baseDir, name+".json")
@@ -196,15 +188,4 @@ func runChild(ctx context.Context, engine string, cfg Config, jsonPath string) e
 	}
 	_, err = os.Stdout.Write(append(data, '\n'))
 	return err
-}
-
-func splitList(s string) []string {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
