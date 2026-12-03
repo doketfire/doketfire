@@ -267,6 +267,44 @@ func TestBackupDestinationInsideStorageIsNotArchived(t *testing.T) {
 	}
 }
 
+func TestRestoreCreatesMissingDatabaseDirectory(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+	backup := filepath.Join(dir, "backup.dkbackup")
+	if err := run([]string{"backup", "-config", cfgPath, "-out", backup}); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+
+	// The restored project has no data directory yet, as on a fresh host.
+	fresh := filepath.Join(dir, "fresh")
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	freshCfg := filepath.Join(fresh, "config.yaml")
+	cfg := fmt.Sprintf(`schema_path: %q
+database:
+  path: %q
+auth:
+  jwt_secret: 0123456789abcdef0123456789abcdef
+storage:
+  driver: local
+  local_dir: %q
+`, filepath.Join(fresh, "doketfire.yaml"), filepath.Join(fresh, "data", "app.db"), filepath.Join(fresh, "data", "files"))
+	if err := os.WriteFile(freshCfg, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"restore", "-config", freshCfg, "-in", backup}); err != nil {
+		t.Fatalf("restore into missing directory: %v", err)
+	}
+	if err := run([]string{"check", "-config", freshCfg}); err != nil {
+		t.Fatalf("check restored database: %v", err)
+	}
+}
+
 func TestRestoreRejectsNonSQLiteInput(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath, _ := writeProject(t, dir, "app.db")

@@ -33,6 +33,7 @@ tables:
   posts:
     fields:
       title: { type: text, required: true }
+      active: { type: boolean }
       views: { type: integer }
       published_at: { type: timestamp }
       meta: { type: json }
@@ -63,8 +64,8 @@ func TestStoreChangesAfterDecodesOutboxPayload(t *testing.T) {
 	raw := []byte{0x00, 0x01, 0xff}
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO "posts"
-		   ("id", "created_at", "updated_at", "version", "title", "views", "published_at", "meta", "raw")
-		 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+		   ("id", "created_at", "updated_at", "version", "title", "active", "views", "published_at", "meta", "raw")
+		 VALUES (?, ?, ?, 1, ?, 1, ?, ?, ?, ?)`,
 		id, now, now, "hello", 7, published, meta, raw)
 	if err != nil {
 		t.Fatalf("insert: %v", err)
@@ -86,6 +87,9 @@ func TestStoreChangesAfterDecodesOutboxPayload(t *testing.T) {
 	}
 	if ev.Record["title"] != "hello" {
 		t.Errorf("title = %v", ev.Record["title"])
+	}
+	if ev.Record["active"] != true {
+		t.Errorf("active = %T(%v), want true", ev.Record["active"], ev.Record["active"])
 	}
 	if ev.Record["views"] != int64(7) {
 		t.Errorf("views = %T(%v), want int64(7)", ev.Record["views"], ev.Record["views"])

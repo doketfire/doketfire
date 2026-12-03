@@ -43,6 +43,10 @@ func decodePayload(t *schema.Table, raw string) (map[string]any, error) {
 		switch f.Type {
 		case schema.TypeInteger, schema.TypeTimestamp:
 			payload[f.Name] = jsonInt64(v)
+		case schema.TypeBoolean:
+			// SQLite stores booleans as 0/1 and json_object emits them as
+			// JSON numbers, which encoding/json decodes as float64.
+			payload[f.Name] = jsonInt64(v)
 		case schema.TypeBlob:
 			s, ok := v.(string)
 			if !ok {

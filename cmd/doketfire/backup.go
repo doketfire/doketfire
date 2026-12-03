@@ -286,6 +286,11 @@ func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
 }
 
 func restoreArchive(ctx context.Context, zr *zip.ReadCloser, cfg config.Config) error {
+	// Restoring onto a fresh host may not have the database directory yet.
+	// MkdirTemp below needs its parent to exist.
+	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o700); err != nil {
+		return err
+	}
 	manifestEntry, err := zipEntry(zr, "manifest.json")
 	if err != nil {
 		return err
