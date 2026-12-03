@@ -22,7 +22,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Database.Engine != "sqlite" || cfg.Database.Synchronous != "NORMAL" || cfg.Database.MaxOpenConns != 4 {
 		t.Fatalf("Database = %+v", cfg.Database)
 	}
-	if cfg.Database.OptimizeInterval != 24*time.Hour {
+	if time.Duration(cfg.Database.OptimizeInterval) != 24*time.Hour {
 		t.Fatalf("OptimizeInterval = %v", cfg.Database.OptimizeInterval)
 	}
 	if cfg.Query.DefaultLimit != 50 || cfg.Query.MaxLimit != 500 {
@@ -94,7 +94,7 @@ observability:
 	if cfg.Database.MaxOpenConns != 12 || cfg.Database.Synchronous != "FULL" || cfg.Database.BusyTimeout != 8*time.Second {
 		t.Fatalf("Database = %+v", cfg.Database)
 	}
-	if cfg.Database.OptimizeInterval != 45*time.Minute {
+	if time.Duration(cfg.Database.OptimizeInterval) != 45*time.Minute {
 		t.Fatalf("OptimizeInterval = %v", cfg.Database.OptimizeInterval)
 	}
 	if cfg.Realtime.BatchLimit != 75 || cfg.Realtime.PollInterval != 250*time.Millisecond ||
@@ -152,6 +152,19 @@ func TestLoadLegacyEnvAlias(t *testing.T) {
 	}
 }
 
+func TestOptimizeIntervalYAMLAcceptsZeroAndRejectsUnitless(t *testing.T) {
+	cfg, err := Parse(strings.NewReader("database:\n  optimize_interval: 0\n"))
+	if err != nil {
+		t.Fatalf("Parse zero: %v", err)
+	}
+	if cfg.Database.OptimizeInterval != 0 {
+		t.Fatalf("OptimizeInterval = %v, want 0", cfg.Database.OptimizeInterval)
+	}
+	if _, err := Parse(strings.NewReader("database:\n  optimize_interval: 24\n")); err == nil {
+		t.Fatal("expected unitless duration error")
+	}
+}
+
 func TestParseRejectsUnknownFieldsAndMultipleDocs(t *testing.T) {
 	if _, err := Parse(strings.NewReader("unknown_key: true\n")); err == nil {
 		t.Fatal("expected unknown field error")
@@ -178,7 +191,7 @@ func TestValidateErrors(t *testing.T) {
 		{"empty db path", func(c *Config) { c.Database.Path = "" }, "database.path"},
 		{"bad max open", func(c *Config) { c.Database.MaxOpenConns = 0 }, "max_open_conns"},
 		{"bad sync", func(c *Config) { c.Database.Synchronous = "OFF" }, "synchronous"},
-		{"negative optimize", func(c *Config) { c.Database.OptimizeInterval = -time.Second }, "optimize_interval"},
+		{"negative optimize", func(c *Config) { c.Database.OptimizeInterval = Duration(-time.Second) }, "optimize_interval"},
 		{"limit inversion", func(c *Config) { c.Query.DefaultLimit = 600; c.Query.MaxLimit = 500 }, "default_limit"},
 		{"bad refresh ttl", func(c *Config) { c.Auth.RefreshTTL = time.Minute }, "refresh_ttl"},
 		{"bad poll interval", func(c *Config) { c.Realtime.PollInterval = 0 }, "poll_interval"},

@@ -116,7 +116,7 @@ func TestNewWiresV1Services(t *testing.T) {
 		t.Fatalf("metrics missing realtime gauges:\n%s", metrics)
 	}
 
-	app.Config.Database.OptimizeInterval = 10 * time.Millisecond
+	app.Config.Database.OptimizeInterval = config.Duration(10 * time.Millisecond)
 	optCtx, stopOptimizer := context.WithCancel(context.Background())
 	optimizerDone := make(chan struct{})
 	go func() {

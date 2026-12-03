@@ -57,7 +57,32 @@ type DatabaseConfig struct {
 	Synchronous  string        `yaml:"synchronous"` // NORMAL | FULL
 	// OptimizeInterval runs PRAGMA optimize periodically and once at shutdown.
 	// Zero disables it.
-	OptimizeInterval time.Duration `yaml:"optimize_interval"`
+	OptimizeInterval Duration `yaml:"optimize_interval"`
+}
+
+// Duration is a time.Duration that accepts Go duration strings in YAML
+// ("24h", "45m") and the bare integer 0 used to disable optional timers.
+type Duration time.Duration
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
+	if node.Tag == "!!int" {
+		if node.Value == "0" {
+			*d = 0
+			return nil
+		}
+		return fmt.Errorf("duration %q must include a unit (e.g. 24h); use 0 to disable", node.Value)
+	}
+	var raw string
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	parsed, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return err
+	}
+	*d = Duration(parsed)
+	return nil
 }
 
 // AuthConfig configures authentication providers, roles, and token TTLs.
@@ -135,7 +160,7 @@ func Default() Config {
 			BusyTimeout:      5 * time.Second,
 			MaxOpenConns:     4,
 			Synchronous:      "NORMAL",
-			OptimizeInterval: 24 * time.Hour,
+			OptimizeInterval: Duration(24 * time.Hour),
 		},
 		Auth: AuthConfig{
 			Providers:  []string{"password"},
@@ -289,9 +314,11 @@ func applyEnv(cfg *Config) error {
 	if err := applyIntEnv(&cfg.Database.MaxOpenConns, "DOKET_DB_MAX_OPEN_CONNS"); err != nil {
 		return err
 	}
-	if err := applyDurationEnv(&cfg.Database.OptimizeInterval, "DOKET_DB_OPTIMIZE_INTERVAL"); err != nil {
+	optimize := time.Duration(cfg.Database.OptimizeInterval)
+	if err := applyDurationEnv(&optimize, "DOKET_DB_OPTIMIZE_INTERVAL"); err != nil {
 		return err
 	}
+	cfg.Database.OptimizeInterval = Duration(optimize)
 	if err := applyDurationEnv(&cfg.Auth.AccessTTL, "DOKET_AUTH_ACCESS_TTL"); err != nil {
 		return err
 	}

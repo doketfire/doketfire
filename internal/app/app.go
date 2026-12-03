@@ -283,7 +283,7 @@ func (a *App) Run(ctx context.Context) error {
 // shutdown, as recommended by PRAGMA optimize. An interval of zero disables
 // the scheduler; callers that never call Run skip it entirely.
 func (a *App) runOptimizer(ctx context.Context) {
-	interval := a.Config.Database.OptimizeInterval
+	interval := time.Duration(a.Config.Database.OptimizeInterval)
 	if interval <= 0 {
 		return
 	}
