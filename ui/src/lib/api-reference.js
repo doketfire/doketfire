@@ -5,6 +5,8 @@
  * Son funciones puras (sin DOM ni red) para poder probarlas con `bun test`.
  */
 
+import { relationCollectionName } from './record-form.js'
+
 /** Campos que gestiona el servidor o que no forman parte del JSON público. */
 export const SYSTEM_FIELDS = new Set([
   'id',
@@ -27,21 +29,82 @@ const AUTH_STRUCTURE = [
   { name: 'verified', type: 'bool', required: false, note: 'Solo lectura' },
 ]
 
-/** Valor de ejemplo para un campo según su tipo. */
-export function exampleValue(type) {
+const ULID_EXAMPLE = '01J8Z9XK2M4N6P8Q0R2S4T6V8'
+
+function fieldType(field) {
+  return String(field?.schemaType || field?.type || 'string').toLowerCase()
+}
+
+function safePattern(pattern) {
+  try {
+    return new RegExp(pattern)
+  } catch {
+    return null
+  }
+}
+
+function textExample(field) {
+  const min = field.min === undefined || field.min === null ? 0 : Number(field.min)
+  const max = field.max === undefined || field.max === null ? Infinity : Number(field.max)
+  let value = typeof field.default === 'string' ? field.default : 'texto de ejemplo'
+  const pattern = field.pattern ? safePattern(field.pattern) : null
+  if (pattern && !pattern.test(value)) {
+    const candidates = ['ejemplo', 'hola', 'abc', 'a', 'ABC-123', '0', 'texto de ejemplo']
+    value = candidates.find((candidate) => pattern.test(candidate)) || value
+  }
+  if (!pattern) {
+    if (value.length < min) value = value.padEnd(min, 'x')
+    if (value.length > max) value = value.slice(0, max)
+  }
+  return value
+}
+
+function numberExample(field, integer) {
+  const min = field.min === undefined || field.min === null ? null : Number(field.min)
+  const max = field.max === undefined || field.max === null ? null : Number(field.max)
+  let value = 0
+  if (min !== null && value < min) value = integer ? Math.ceil(min) : min
+  if (max !== null && value > max) value = integer ? Math.floor(max) : max
+  return value
+}
+
+/**
+ * Valor de ejemplo para un campo según su tipo de schema.
+ * Acepta un campo completo o, por compatibilidad, un tipo del panel.
+ */
+export function exampleValue(input) {
+  const field = typeof input === 'string' ? { type: input } : input || {}
+  const type = fieldType(field)
+  if (field.default !== undefined && field.default !== null) {
+    if (type !== 'timestamp') return field.default
+    const date = new Date(field.default)
+    if (!Number.isNaN(date.getTime())) return date.toISOString()
+  }
   switch (type) {
+    case 'timestamp':
+      return '2026-01-01T12:00:00.000Z'
+    case 'integer':
+      return numberExample(field, true)
+    case 'real':
     case 'number':
-      return 0
+      return numberExample(field, false)
+    case 'boolean':
     case 'bool':
-      return false
+      return typeof field.default === 'boolean' ? field.default : false
+    case 'enum':
+      return field.enum?.[0] ?? 'texto de ejemplo'
+    case 'uuid':
+      return ULID_EXAMPLE
     case 'array':
       return ['uno', 'dos']
+    case 'json':
     case 'object':
       return { clave: 'valor' }
+    case 'blob':
     case 'file':
       return ''
     default:
-      return 'texto de ejemplo'
+      return textExample(field)
   }
 }
 
@@ -54,7 +117,7 @@ function userFields(fields) {
 export function sampleBody(fields = []) {
   const body = {}
   for (const field of userFields(fields)) {
-    body[field.name] = exampleValue(field.type)
+    body[field.name] = exampleValue(field)
   }
   return Object.keys(body).length ? body : { mensaje: 'Hola mundo' }
 }
@@ -63,10 +126,11 @@ export function sampleBody(fields = []) {
 export function patchSample(fields = []) {
   const first = userFields(fields)[0]
   if (!first) return { mensaje: 'nuevo valor' }
-  if (first.type === 'string' || first.type === undefined) {
+  const type = fieldType(first)
+  if (type === 'text' || type === 'string' || first.type === undefined) {
     return { [first.name]: 'nuevo valor' }
   }
-  return { [first.name]: exampleValue(first.type) }
+  return { [first.name]: exampleValue(first) }
 }
 
 /** Filas de la tabla "Estructura del documento". */
@@ -77,11 +141,29 @@ export function documentStructure(fields = [], type = 'base') {
   for (const field of userFields(fields)) {
     if (names.has(field.name)) continue
     names.add(field.name)
+    const schema = field.schemaType || field.type || 'any'
+    let display = schema
+    if (schema === 'enum' && field.enum?.length) {
+      display = `enum (${field.enum.join(' | ')})`
+    } else if (schema === 'timestamp') {
+      display = 'string (ISO 8601)'
+    } else if (field.ref?.table) {
+      const table = relationCollectionName(field.ref.table)
+      display = `${schema} → ${table}.${field.ref.field || 'id'}`
+    }
+    const max = field.max ?? field.maxLen
+    const notes = []
+    if (field.min !== undefined && field.min !== null) notes.push(`mín. ${field.min}`)
+    if (max !== undefined && max !== null) notes.push(`máx. ${max}`)
+    if (field.pattern) notes.push(`patrón ${field.pattern}`)
+    if (field.default !== undefined && field.default !== null) {
+      notes.push(`por defecto ${JSON.stringify(field.default)}`)
+    }
     rows.push({
       name: field.name,
-      type: field.type || 'any',
+      type: display,
       required: Boolean(field.required),
-      note: field.maxLen ? `máx. ${field.maxLen}` : '',
+      note: notes.join(' · '),
     })
   }
 

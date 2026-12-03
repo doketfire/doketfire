@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   buildApiEndpoints,
   documentStructure,
+  exampleValue,
   patchSample,
   sampleBody,
   sampleResponse,
@@ -51,6 +52,50 @@ describe('cuerpos de ejemplo', () => {
   })
 })
 
+const schemaFields = [
+  { name: 'publicado_en', schemaType: 'timestamp', type: 'number', required: true },
+  { name: 'estado', schemaType: 'enum', type: 'string', enum: ['draft', 'published'] },
+  { name: 'prioridad', schemaType: 'integer', type: 'number', min: 1, max: 5 },
+  { name: 'titulo', schemaType: 'text', type: 'string', min: 20, max: 30 },
+  { name: 'slug', schemaType: 'text', type: 'string', pattern: '^[a-z]+$' },
+  { name: 'autor', schemaType: 'uuid', type: 'string', ref: { table: '_dk_users', field: 'id' } },
+  { name: 'meta', schemaType: 'json', type: 'object' },
+]
+
+describe('ejemplos guiados por el schema', () => {
+  it('usa RFC3339 para timestamps y valores válidos para enums y números', () => {
+    const body = sampleBody(schemaFields)
+    expect(body.publicado_en).toBe('2026-01-01T12:00:00.000Z')
+    expect(body.estado).toBe('draft')
+    expect(body.prioridad).toBe(1)
+    expect(body.meta).toEqual({ clave: 'valor' })
+  })
+
+  it('respeta límites y patrones de los campos de texto', () => {
+    const body = sampleBody(schemaFields)
+    expect(body.titulo.length).toBeGreaterThanOrEqual(20)
+    expect(body.titulo.length).toBeLessThanOrEqual(30)
+    expect(body.slug).toBe('ejemplo')
+  })
+
+  it('genera un ULID para las referencias uuid', () => {
+    expect(sampleBody(schemaFields).autor).toBe('01J8Z9XK2M4N6P8Q0R2S4T6V8')
+  })
+
+  it('usa el primer campo para PATCH con un valor válido', () => {
+    expect(patchSample(schemaFields)).toEqual({
+      publicado_en: '2026-01-01T12:00:00.000Z',
+    })
+  })
+
+  it('respeta los defaults del schema', () => {
+    expect(exampleValue({ schemaType: 'boolean', default: true })).toBe(true)
+    expect(exampleValue({ schemaType: 'text', default: 'Hola' })).toBe('Hola')
+    expect(exampleValue({ schemaType: 'timestamp', default: '2026-02-03T04:05:06Z' }))
+      .toBe('2026-02-03T04:05:06.000Z')
+  })
+})
+
 describe('estructura del documento', () => {
   it('empieza por los campos del sistema y conserva tipos y límites', () => {
     const rows = documentStructure(blogFields)
@@ -84,6 +129,16 @@ describe('estructura del documento', () => {
     const names = documentStructure(blogFields).map((row) => row.name)
     expect(names).not.toContain('email')
     expect(names).not.toContain('verified')
+  })
+
+  it('muestra el tipo de schema, las referencias y los límites', () => {
+    const rows = documentStructure(schemaFields)
+    const byName = Object.fromEntries(rows.map((row) => [row.name, row]))
+    expect(byName.publicado_en.type).toBe('string (ISO 8601)')
+    expect(byName.estado.type).toBe('enum (draft | published)')
+    expect(byName.autor.type).toBe('uuid → users.id')
+    expect(byName.prioridad.note).toBe('mín. 1 · máx. 5')
+    expect(byName.slug.note).toBe('patrón ^[a-z]+$')
   })
 })
 
