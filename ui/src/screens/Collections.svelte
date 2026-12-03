@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { SYSTEM_FIELDS } from '../lib/api-reference.js'
   import { formatDate, formatNumber, truncate } from '../lib/format.js'
+  import { buildRecordBody, defaultFormValues, fieldKind, formValue } from '../lib/record-form.js'
   import { notify, openCollection } from '../lib/stores.js'
   import ApiReference from '../lib/components/ApiReference.svelte'
   import Icon from '../lib/components/Icon.svelte'
@@ -53,7 +54,7 @@
   const formFields = $derived(
     (detail?.fields || [])
       .filter((f) => !SYSTEM_FIELDS.has(f.name))
-      .map((f) => ({ ...f, label: fieldLabel(f.name) }))
+      .map((f) => ({ ...f, label: fieldLabel(f.name), kind: fieldKind(f) }))
   )
 
   const visibleFields = $derived(
@@ -175,71 +176,31 @@
     recordMode = record ? 'edit' : 'create'
     recordId = record?.id || ''
     recordJson = JSON.stringify(record || {}, null, 2)
-    syncFormFromJson(record || {})
+    syncFormFromJson(record || {}, { defaults: !record })
     if (!record && detail?.type === 'auth') {
       recordValues = { ...recordValues, role: recordValues.role || 'user', password: '' }
     }
     recordOpen = true
   }
 
-  function syncFormFromJson(source) {
-    const values = {}
-    for (const field of formFields) {
-      const raw = source[field.name]
-      if (raw === undefined || raw === null) {
-        values[field.name] = field.type === 'bool' ? false : field.type === 'object' ? '{}' : ''
-      } else if (field.type === 'array') {
-        values[field.name] = Array.isArray(raw) ? raw.join(', ') : String(raw)
-      } else if (field.type === 'object') {
-        values[field.name] = JSON.stringify(raw, null, 2)
-      } else if (field.type === 'bool') {
-        values[field.name] = Boolean(raw)
-      } else {
-        values[field.name] = String(raw)
+  function syncFormFromJson(source, { defaults = false } = {}) {
+    if (defaults) {
+      recordValues = defaultFormValues(formFields)
+    } else {
+      const values = {}
+      for (const field of formFields) {
+        values[field.name] = formValue(field, source[field.name] ?? null)
       }
+      recordValues = values
     }
-    recordValues = values
     recordErrors = {}
   }
 
   function syncJsonFromForm() {
-    const body = {}
-    const errors = {}
-    for (const field of formFields) {
-      const value = recordValues[field.name]
-      const empty = value === '' || value === undefined || value === null
-      if (field.required && empty && field.type !== 'bool') {
-        errors[field.name] = 'Campo obligatorio'
-        continue
-      }
-      if (empty) continue
-      switch (field.type) {
-        case 'bool':
-          body[field.name] = Boolean(value)
-          break
-        case 'number': {
-          const n = Number(value)
-          if (!Number.isFinite(n)) errors[field.name] = 'Número inválido'
-          else body[field.name] = n
-          break
-        }
-        case 'array':
-          body[field.name] = String(value).split(',').map((i) => i.trim()).filter(Boolean)
-          break
-        case 'object':
-          try {
-            body[field.name] = JSON.parse(String(value))
-          } catch {
-            errors[field.name] = 'JSON inválido'
-          }
-          break
-        default:
-          body[field.name] = String(value)
-      }
-    }
-    recordErrors = errors
-    if (Object.keys(errors).length) return false
-    recordJson = JSON.stringify(body, null, 2)
+    const result = buildRecordBody(formFields, recordValues, { editing: recordMode === 'edit' })
+    recordErrors = result.errors
+    if (!result.ok) return false
+    recordJson = JSON.stringify(result.body, null, 2)
     return true
   }
 
@@ -634,27 +595,57 @@
           </div>
         {/if}
         {#each formFields as field (field.name)}
-          <div class="field" class:field-full={field.type === 'object'}>
+          <div class="field" class:field-full={field.kind === 'json'}>
             <label class="field-label" for={`rec-${field.name}`}>
               {field.label}
               {#if field.required}<span class="required-mark">*</span>{/if}
             </label>
-            {#if field.type === 'bool'}
+            {#if field.kind === 'bool'}
               <label class="checkbox-row" for={`rec-${field.name}`}>
                 <input id={`rec-${field.name}`} type="checkbox" bind:checked={recordValues[field.name]} />
                 <span>Sí</span>
               </label>
-            {:else if field.type === 'object'}
+            {:else if field.kind === 'enum'}
+              <select id={`rec-${field.name}`} class="input" bind:value={recordValues[field.name]}>
+                <option value="">—</option>
+                {#each field.enum || [] as option (option)}
+                  <option value={option}>{option}</option>
+                {/each}
+              </select>
+            {:else if field.kind === 'timestamp'}
+              <input
+                id={`rec-${field.name}`}
+                class="input"
+                type="datetime-local"
+                step="0.001"
+                bind:value={recordValues[field.name]}
+              />
+              <span class="field-hint">Se guarda en UTC.</span>
+            {:else if field.kind === 'json'}
               <textarea id={`rec-${field.name}`} class="textarea code-input" rows={4} bind:value={recordValues[field.name]} placeholder="Objeto JSON, por ejemplo con clave y valor"></textarea>
+            {:else if field.kind === 'number'}
+              <input
+                id={`rec-${field.name}`}
+                class="input"
+                type="number"
+                step="any"
+                min={field.min ?? undefined}
+                max={field.max ?? undefined}
+                bind:value={recordValues[field.name]}
+                placeholder="0"
+              />
             {:else}
               <input
                 id={`rec-${field.name}`}
                 class="input"
-                type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'}
+                type="text"
+                minlength={field.kind === 'text' ? field.min ?? undefined : undefined}
+                maxlength={field.kind === 'text' ? field.max ?? undefined : undefined}
+                pattern={field.kind === 'text' ? field.pattern || undefined : undefined}
                 bind:value={recordValues[field.name]}
-                placeholder={field.type === 'array' ? 'Uno, dos, tres' : field.type === 'number' ? '0' : ''}
+                placeholder={field.kind === 'array' ? 'Uno, dos, tres' : field.kind === 'file' ? 'Contenido base64' : ''}
               />
-              {#if field.type === 'array'}<span class="field-hint">Separa los valores con comas.</span>{/if}
+              {#if field.kind === 'array'}<span class="field-hint">Separa los valores con comas.</span>{/if}
             {/if}
             {#if recordErrors[field.name]}<p class="field-error">{recordErrors[field.name]}</p>{/if}
           </div>

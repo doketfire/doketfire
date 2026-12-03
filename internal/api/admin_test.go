@@ -82,8 +82,19 @@ func TestAdminRecordsAndSettings(t *testing.T) {
 	if detail["name"] != "items" {
 		t.Fatalf("detail = %s", rec.Body.String())
 	}
-	if fields, ok := detail["fields"].([]any); !ok || len(fields) == 0 {
+	fields, ok := detail["fields"].([]any)
+	if !ok || len(fields) == 0 {
 		t.Fatalf("detail fields missing: %s", rec.Body.String())
+	}
+	var created map[string]any
+	for _, raw := range fields {
+		field, ok := raw.(map[string]any)
+		if ok && field["name"] == "created" {
+			created = field
+		}
+	}
+	if created == nil || created["schemaType"] != "timestamp" {
+		t.Fatalf("timestamp field metadata missing: %s", rec.Body.String())
 	}
 
 	recordBody := `{"title":"hello","score":7,"active":true,"created":"2026-11-29T00:00:00Z"}`
