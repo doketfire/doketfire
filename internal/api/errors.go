@@ -45,6 +45,8 @@ func statusFor(code apperr.Code) int {
 		return http.StatusRequestEntityTooLarge
 	case apperr.CodeQueryTimeout:
 		return http.StatusGatewayTimeout
+	case apperr.CodeUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}
@@ -62,7 +64,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 
 	message := appErr.Message
-	if status >= http.StatusInternalServerError {
+	if status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable {
 		message = "internal server error"
 	}
 

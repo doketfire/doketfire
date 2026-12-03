@@ -246,27 +246,42 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	if s.db == nil {
-		s.writeError(w, r, apperr.E("api.ready", apperr.CodeInternal, "database is not configured", nil))
+		s.writeError(w, r, apperr.E("api.ready", apperr.CodeUnavailable, "database is not configured", nil))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.db.PingContext(ctx); err != nil {
-		s.writeError(w, r, apperr.E("api.ready", apperr.CodeInternal, "database is not ready", err))
+		s.writeError(w, r, apperr.E("api.ready", apperr.CodeUnavailable, "database is not ready", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-func (s *Server) handleCollections(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleCollections(w http.ResponseWriter, r *http.Request) {
 	type collectionSummary struct {
 		Name     string   `json:"name"`
 		Type     string   `json:"type"`
 		Realtime bool     `json:"realtime"`
 		Actions  []string `json:"actions,omitempty"`
 	}
+	principal := s.principal(r)
 	collections := make([]collectionSummary, 0, len(s.schema.Tables))
 	for _, t := range s.schema.Tables {
+		// Deny-by-default: without a list rule the collection is not exposed
+		// to this principal. Row-level rules still filter individual records
+		// when the collection is queried.
+		if s.policy != nil {
+			listPolicy, err := s.policy.CompileList(t, principal)
+			if err != nil {
+				continue
+			}
+			if literal, ok := listPolicy.Filter.(*query.Literal); ok {
+				if allowed, ok := literal.Value.(bool); ok && !allowed {
+					continue
+				}
+			}
+		}
 		actions := make([]string, 0, len(t.Permissions))
 		for a := range t.Permissions {
 			actions = append(actions, string(a))

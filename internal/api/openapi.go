@@ -137,15 +137,20 @@ func realtimeOpenAPIPaths() map[string]any {
 
 func systemOpenAPIPaths() map[string]any {
 	ok := map[string]any{"200": map[string]any{"description": "OK"}}
+	ready := map[string]any{
+		"200": map[string]any{"description": "Ready"},
+		"503": map[string]any{"description": "Database is not ready"},
+	}
+	secured := []map[string]any{{"bearerAuth": []any{}}, {"apiKeyAuth": []any{}}}
 	return map[string]any{
 		"/api/health": map[string]any{
 			"get": operation("health", "Health check", []string{"system"}, ok),
 		},
 		"/api/ready": map[string]any{
-			"get": operation("ready", "Readiness check (database ping)", []string{"system"}, ok),
+			"get": operation("ready", "Readiness check (database ping)", []string{"system"}, ready),
 		},
 		"/api/collections": map[string]any{
-			"get": operation("listCollections", "List collections in schema", []string{"collections"}, ok),
+			"get": securedOperation("listCollections", "List collections visible to the caller", []string{"collections"}, ok, secured),
 		},
 	}
 }

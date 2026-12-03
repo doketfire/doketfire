@@ -170,7 +170,7 @@ func isPublicRequest(r *http.Request) bool {
 // isPublicPath lists routes that must be reachable without credentials.
 func isPublicPath(path string) bool {
 	switch path {
-	case "/api/health", "/api/openapi.json",
+	case "/api/health", "/api/ready", "/api/openapi.json",
 		"/api/auth/register", "/api/auth/login", "/api/auth/refresh":
 		return true
 	}

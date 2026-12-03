@@ -16,6 +16,7 @@ const (
 	CodeRateLimited  Code = "rate_limited"
 	CodePayloadLarge Code = "payload_too_large"
 	CodeQueryTimeout Code = "query_timeout"
+	CodeUnavailable  Code = "service_unavailable"
 	CodeInternal     Code = "internal_error"
 )
 

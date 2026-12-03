@@ -40,6 +40,11 @@ tables:
   locked:
     fields:
       title: { type: text }
+  hidden:
+    fields:
+      title: { type: text }
+    permissions:
+      list: "false"
 `
 
 func newPolicyEnv(t *testing.T, principal authn.Principal) *testEnv {
@@ -109,6 +114,37 @@ func TestPolicyDeniesUnknownTableAndMissingRules(t *testing.T) {
 	rec = env.request(t, http.MethodGet, "/api/collections/nope/records", "", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown table status = %d", rec.Code)
+	}
+}
+
+func TestCollectionsRespectListPolicy(t *testing.T) {
+	t.Parallel()
+	env := newPolicyEnv(t, authn.Principal{ID: "01USER", Role: "user"})
+
+	rec := env.request(t, http.MethodGet, "/api/collections", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("collections status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Collections []struct {
+			Name string `json:"name"`
+		} `json:"collections"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode collections: %v", err)
+	}
+	names := make(map[string]bool, len(body.Collections))
+	for _, c := range body.Collections {
+		names[c.Name] = true
+	}
+	if !names["posts"] {
+		t.Fatalf("posts missing from %v", names)
+	}
+	if names["locked"] {
+		t.Fatalf("collection without a list rule was exposed: %v", names)
+	}
+	if names["hidden"] {
+		t.Fatalf("collection with list=false was exposed: %v", names)
 	}
 }
 

@@ -180,15 +180,31 @@ func TestHealthAndRequestID(t *testing.T) {
 	}
 }
 
-func TestReady(t *testing.T) {
+func TestReadyIsPublic(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, Deps{})
+	env.useAuth(t)
 	rec := env.request(t, http.MethodGet, "/api/ready", "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ready status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	if got := decodeMap(t, rec)["status"]; got != "ready" {
 		t.Fatalf("ready body = %v", decodeMap(t, rec))
+	}
+}
+
+func TestReadyReportsUnavailable(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Deps{})
+	if err := env.db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	rec := env.request(t, http.MethodGet, "/api/ready", "", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready status = %d, want 503; body %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeError(t, rec); got.Code != apperr.CodeUnavailable {
+		t.Fatalf("ready error code = %q, want %q", got.Code, apperr.CodeUnavailable)
 	}
 }
 
@@ -369,6 +385,12 @@ func TestOpenAPIEndpoint(t *testing.T) {
 	}
 	if doc["openapi"] == nil || doc["paths"] == nil {
 		t.Fatalf("openapi document missing openapi/paths: %v", doc)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	for _, path := range []string{"/api/auth/logout", "/api/ready", "/api/collections"} {
+		if _, ok := paths[path]; !ok {
+			t.Fatalf("openapi missing path %s", path)
+		}
 	}
 }
 
