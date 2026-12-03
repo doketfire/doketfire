@@ -66,6 +66,10 @@ go run . -keep
 - Bbolt serializa JSON por registro; SQLite escanea columnas. Es el coste real de cada enfoque documental.
 - La memoria se mide por proceso hijo para evitar que un motor contamine al siguiente.
 
+## Presupuestos de release
+
+`RESULTS.md` solo publica las métricas que este arnés mide en su ejecución. Los presupuestos que dependen de otros arneses (CRUD 10k, cobertura authz, RAM idle, SSE, restore) viven en [`BUDGETS.md`](BUDGETS.md) con su comando de reproducción, fecha y estado. No se copian al informe generado para evitar atribuir al arnés cifras manuales o desactualizadas.
+
 ## CGO SQLite
 
 El build con CGO no está incluido porque el entorno de referencia (Windows, `CGO_ENABLED=0`) no tiene toolchain C/C++. Para medirlo:
@@ -95,6 +99,7 @@ bench/
 ├── runner.go        # workloads y métricas
 ├── stats.go         # p50/p95/p99
 ├── report.go        # Markdown y comparación
+├── BUDGETS.md       # presupuestos de release con procedencia
 ├── extras.go        # tamaños de binario y cross-compile
 ├── hardware.go      # CPU, RAM y RSS best-effort
 ├── cmd/size-bbolt/  # binario mínimo Bbolt

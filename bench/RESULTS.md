@@ -80,18 +80,15 @@
 | bbolt | 1001.93 KiB | 115.81 MiB | 124.09 MiB | 164.47 MiB | 256.00 MiB |
 | sqlite | 636.55 KiB | 100.16 MiB | 110.96 MiB | 120.21 MiB | 59.10 MiB |
 
-## Presupuestos de release v1.0
+## Presupuestos de release v1.0 (medidos por este arnés)
 
-| Métrica | Presupuesto | Medición publicada | Estado |
+Esta sección solo incluye métricas que el arnés produce en esta ejecución. Los presupuestos que dependen de otros arneses o de medición manual se mantienen en `BUDGETS.md` con su procedencia y fecha; no se infieren de este informe.
+
+| Métrica | Presupuesto | Medición de esta ejecución | Estado |
 |---|---:|---:|---|
-| p95 lista indexada 100k (bbolt) | < 50 ms | 0.099 ms | ✅ |
-| p95 lista indexada 100k (sqlite) | < 50 ms | 0.228 ms | ✅ |
+| p95 lista indexada 100000 (bbolt) | < 50 ms | 0.099 ms | ✅ |
+| p95 lista indexada 100000 (sqlite) | < 50 ms | 0.228 ms | ✅ |
 | Binario SQLite aislado | < 50 MB | 9.43 MiB | ✅ |
-| CRUD/lista local 10k | < 20 ms/op | `BenchmarkList10k`: 4.313–6.721 ms/op (3 runs) | ✅ |
-| RAM idle | < 100 MB | No instrumentada por este arnés | pendiente |
-| SSE 1k conexiones p95 | < 250 ms | Cubierto por test de carga, sin latencia publicada | pendiente |
-| Cobertura authz | > 90 % | 93,4 % en `internal/policy` | ✅ |
-| Restore completo | < 30 min | Cubierto por test funcional | pendiente de medir |
 
 ## Tamaño de binario (dependencia aislada)
 
