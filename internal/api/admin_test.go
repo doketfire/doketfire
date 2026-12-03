@@ -62,6 +62,16 @@ func TestAdminEndpointsRequireSuperuser(t *testing.T) {
 	if !ok || len(items) == 0 {
 		t.Fatalf("admin collections = %s", rec.Body.String())
 	}
+	var itemsCollection map[string]any
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if ok && item["name"] == "items" {
+			itemsCollection = item
+		}
+	}
+	if itemsCollection == nil || itemsCollection["realtime"] != true {
+		t.Fatalf("realtime collection metadata missing: %s", rec.Body.String())
+	}
 }
 
 func TestAdminRecordsAndSettings(t *testing.T) {
@@ -81,6 +91,9 @@ func TestAdminRecordsAndSettings(t *testing.T) {
 	detail := decodeMap(t, rec)
 	if detail["name"] != "items" {
 		t.Fatalf("detail = %s", rec.Body.String())
+	}
+	if detail["realtime"] != true {
+		t.Fatalf("detail realtime flag missing: %s", rec.Body.String())
 	}
 	fields, ok := detail["fields"].([]any)
 	if !ok || len(fields) == 0 {

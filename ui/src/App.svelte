@@ -11,6 +11,7 @@
   import Collections from './screens/Collections.svelte'
   import Users from './screens/Users.svelte'
   import Files from './screens/Files.svelte'
+  import Realtime from './screens/Realtime.svelte'
   import SettingsHub from './screens/SettingsHub.svelte'
 
   const sections = [
@@ -18,6 +19,7 @@
     { id: 'collections', label: 'Colecciones', icon: 'database' },
     { id: 'users', label: 'Usuarios', icon: 'users' },
     { id: 'files', label: 'Archivos', icon: 'folder' },
+    { id: 'realtime', label: 'Tiempo real', icon: 'activity' },
     { id: 'settings', label: 'Ajustes', icon: 'settings' },
   ]
 
@@ -252,6 +254,7 @@
           {:else if active === 'collections'}<Collections />
           {:else if active === 'users'}<Users />
           {:else if active === 'files'}<Files />
+          {:else if active === 'realtime'}<Realtime />
           {:else if active === 'settings'}<SettingsHub />
           {/if}
         </div>

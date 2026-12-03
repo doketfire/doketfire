@@ -28,6 +28,7 @@ version: 1
 project: apitest
 tables:
   items:
+    realtime: true
     fields:
       title:  { type: text, required: true, max: 100 }
       score:  { type: integer, required: true }

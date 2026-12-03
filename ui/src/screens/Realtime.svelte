@@ -1,7 +1,14 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { api } from '../lib/api.js'
-  import { parseJson, formatDate, truncate } from '../lib/format.js'
+  import { formatDate, parseJson, truncate } from '../lib/format.js'
+  import {
+    eventMatches,
+    gapMessage,
+    parseSubscriptions,
+    realtimeCollections,
+    realtimeEvent,
+  } from '../lib/realtime.js'
   import { notify } from '../lib/stores.js'
   import Icon from '../lib/components/Icon.svelte'
   import StateBlock from '../lib/components/StateBlock.svelte'
@@ -16,57 +23,54 @@
   let eventsError = $state('')
   let filter = $state('')
   let reconnectCount = $state(0)
+  let gapNotice = $state('')
 
   let source = null
   let retryTimer = null
   let mounted = false
 
-  const visibleEvents = $derived(
-    events.filter((event) => `${event.action} ${event.collection} ${event.id}`.toLowerCase().includes(filter.trim().toLowerCase()))
-  )
+  const realtimeNames = $derived(realtimeCollections(collections))
+  const visibleEvents = $derived(events.filter((event) => eventMatches(event, filter)))
 
-  function pushEvent(event, type) {
-    const parsed = parseJson(event.data)
+  function pushEvent(event) {
+    const normalized = realtimeEvent(event)
+    if (!normalized) return
     if (event.lastEventId) lastEventId = event.lastEventId
-    if (!parsed.ok) return
-    const payload = parsed.value || {}
-    events = [
-      {
-        action: payload.action || type || 'evento',
-        collection: payload.collection || type || '—',
-        id: payload.id || '',
-        time: new Date(),
-        seq: event.lastEventId || '',
-      },
-      ...events,
-    ].slice(0, 250)
+    events = [normalized, ...events].slice(0, 250)
   }
 
-  function attachListeners(stream, cols) {
+  function attachListeners(stream) {
     stream.addEventListener('connect', (event) => {
       const parsed = parseJson(event.data)
-      clientId = parsed.value?.clientId || ''
+      clientId = parsed.value?.client_id || ''
       readyState = stream.readyState
       status = 'conectado'
       if (clientId) subscribe(false)
     })
-    for (const col of cols) {
-      stream.addEventListener(col.name, (event) => pushEvent(event, col.name))
-    }
+    stream.addEventListener('change', pushEvent)
+    stream.addEventListener('gap', (event) => {
+      const parsed = parseJson(event.data)
+      gapNotice = gapMessage(parsed.value)
+      notify(gapNotice, 'error')
+    })
   }
 
   async function subscribe(showToast = true) {
     if (!clientId) return
     try {
-      const subscriptions = subscriptionsText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      await api('/api/realtime', {
+      const subscriptions = parseSubscriptions(subscriptionsText)
+      await api('/api/realtime/subscriptions', {
         method: 'POST',
-        body: { clientId, subscriptions },
+        body: { client_id: clientId, subscriptions },
       })
-      if (showToast) notify('Suscripciones actualizadas', 'success')
+      if (showToast) {
+        notify(
+          subscriptions.length
+            ? `Suscripciones actualizadas (${subscriptions.length})`
+            : 'Sin suscripciones activas',
+          'success'
+        )
+      }
     } catch (error) {
       if (showToast) notify(error instanceof Error ? error.message : String(error), 'error')
     }
@@ -84,7 +88,7 @@
     source = stream
     readyState = stream.readyState
     status = 'conectando'
-    attachListeners(stream, collections)
+    attachListeners(stream)
     stream.onopen = () => {
       readyState = stream.readyState
       status = 'conectado'
@@ -123,10 +127,11 @@
     eventsError = ''
     try {
       const data = await api('/api/admin/collections', { key: 'realtime-collections' })
-      collections = data?.items || []
-      subscriptionsText = collections.map((c) => c.name).join(', ')
+      const items = data?.items || []
+      collections = items
+      subscriptionsText = realtimeCollections(items).join(', ')
       if (source) {
-        // La reconexión instala listeners para las colecciones actuales.
+        // La reconexión instala listeners y vuelve a suscribir el cliente.
         reconnect()
       }
     } catch (error) {
@@ -181,10 +186,19 @@
     <span aria-hidden="true">ℹ</span>
     <span>
       El navegador no permite cabeceras en EventSource, por lo que el flujo se abre sin token y las
-      suscripciones se envían con POST /api/realtime usando Bearer. Los eventos se reconectan con
-      Last-Event-ID cuando está disponible.
+      suscripciones se envían con POST /api/realtime/subscriptions usando Bearer. Los eventos se
+      reconectan con Last-Event-ID cuando está disponible.
     </span>
   </div>
+
+  {#if gapNotice}
+    <div class="callout callout-danger">
+      <span aria-hidden="true">⚠</span>
+      <span>{gapNotice}</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-xs" onclick={() => (gapNotice = '')}>Descartar</button>
+    </div>
+  {/if}
 
   <section class="card">
     <div class="card-head">
@@ -194,14 +208,30 @@
       </div>
       <button type="button" class="btn btn-sm" onclick={loadCollections}>Recargar colecciones</button>
     </div>
-    <div class="card-body row">
-      <div class="field">
-        <span class="field-label">Colecciones (separadas por comas)</span>
-        <input class="input" type="text" bind:value={subscriptionsText} placeholder="articulos, usuarios" aria-label="Suscripciones" />
+    <div class="card-body stack">
+      {#if !realtimeNames.length}
+        <div class="callout callout-info">
+          <span aria-hidden="true">ℹ</span>
+          <span>
+            Ninguna colección tiene <code>realtime: true</code> en el schema. Actívalo en
+            <code>doketfire.yaml</code> para recibir eventos.
+          </span>
+        </div>
+      {:else}
+        <p class="muted tiny">
+          Colecciones en tiempo real: {realtimeNames.join(', ')}. También puedes suscribir un
+          documento concreto con <code>colección/id</code>.
+        </p>
+      {/if}
+      <div class="row">
+        <div class="field" style="flex: 1; min-width: 220px;">
+          <span class="field-label">Colecciones (separadas por comas)</span>
+          <input class="input" type="text" bind:value={subscriptionsText} placeholder="articulos, usuarios" aria-label="Suscripciones" />
+        </div>
+        <button type="button" class="btn btn-primary" onclick={() => subscribe()} disabled={!clientId}>Aplicar suscripciones</button>
+        {#if lastEventId}<span class="badge">Último ID: {lastEventId}</span>{/if}
+        {#if reconnectCount}<span class="badge badge-warn">Reconexiones: {reconnectCount}</span>{/if}
       </div>
-      <button type="button" class="btn btn-primary" onclick={() => subscribe()} disabled={!clientId}>Aplicar suscripciones</button>
-      {#if lastEventId}<span class="badge">Último ID: {lastEventId}</span>{/if}
-      {#if reconnectCount}<span class="badge badge-warn">Reconexiones: {reconnectCount}</span>{/if}
     </div>
   </section>
 
@@ -211,9 +241,12 @@
         <h2>Feed de eventos</h2>
         <p class="muted tiny">Máximo 250 eventos en memoria. No se fabrican eventos de ejemplo.</p>
       </div>
-      <div class="search-input">
-        <Icon name="search" size={14} />
-        <input class="input" type="search" bind:value={filter} placeholder="Filtrar eventos…" aria-label="Filtrar eventos" />
+      <div class="row">
+        <div class="search-input">
+          <Icon name="search" size={14} />
+          <input class="input" type="search" bind:value={filter} placeholder="Filtrar eventos…" aria-label="Filtrar eventos" />
+        </div>
+        <button type="button" class="btn btn-sm" onclick={() => (events = [])} disabled={!events.length}>Limpiar</button>
       </div>
     </div>
     <div class="card-body">

@@ -422,6 +422,7 @@
             <h2>{detail.name}</h2>
             <div class="badge-row">
               <span class="badge badge-info">{detail.type === 'auth' ? 'Usuarios' : 'Datos'}</span>
+              {#if detail.realtime}<span class="badge badge-ok">Tiempo real</span>{/if}
               <span class="badge">{formatNumber(detail.documentCount)} documentos</span>
             </div>
           </div>

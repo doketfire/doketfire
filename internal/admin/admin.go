@@ -112,6 +112,7 @@ type Collection struct {
 	Name          string `json:"name"`
 	Type          string `json:"type"`
 	System        bool   `json:"system,omitempty"`
+	Realtime      bool   `json:"realtime,omitempty"`
 	DocumentCount int64  `json:"documentCount"`
 }
 
@@ -124,7 +125,7 @@ func (s *Service) ListCollections(ctx context.Context) ([]Collection, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Collection{Name: t.Name, Type: "base", DocumentCount: count})
+		out = append(out, Collection{Name: t.Name, Type: "base", Realtime: t.Realtime, DocumentCount: count})
 	}
 	var users int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM _dk_users`).Scan(&users); err != nil {
@@ -168,6 +169,7 @@ type Detail struct {
 	Name          string            `json:"name"`
 	Type          string            `json:"type"`
 	System        bool              `json:"system,omitempty"`
+	Realtime      bool              `json:"realtime,omitempty"`
 	DocumentCount int64             `json:"documentCount"`
 	Fields        []Field           `json:"fields"`
 	Indexes       []Index           `json:"indexes"`
@@ -198,6 +200,7 @@ func (s *Service) Detail(ctx context.Context, name string) (*Detail, error) {
 	detail := &Detail{
 		Name:          t.Name,
 		Type:          "base",
+		Realtime:      t.Realtime,
 		DocumentCount: count,
 		Fields:        make([]Field, 0, len(t.Fields)),
 		Indexes:       make([]Index, 0, len(t.Indexes)),
