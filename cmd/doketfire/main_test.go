@@ -116,8 +116,18 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 
 	restoredDir := filepath.Join(dir, "restored")
 	restoredCfg, _ := writeProject(t, restoredDir, "app.db")
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.WriteFile(filepath.Join(restoredDir, "app.db"+suffix), []byte("stale"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := run([]string{"restore", "-config", restoredCfg, "-in", backup}); err != nil {
 		t.Fatalf("restore: %v", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(filepath.Join(restoredDir, "app.db"+suffix)); !os.IsNotExist(err) {
+			t.Fatalf("stale SQLite sidecar app.db%s was not removed", suffix)
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(restoredDir, "files", "hello.txt")); err != nil || string(data) != "hello" {
 		t.Fatalf("restored file: data=%q err=%v", data, err)
@@ -135,6 +145,31 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsNonSQLiteInput(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+
+	bad := filepath.Join(dir, "corrupt.dkbackup")
+	if err := os.WriteFile(bad, []byte("this is not a backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"restore", "-config", cfgPath, "-in", bad}); err == nil {
+		t.Fatal("expected error for non-SQLite input")
+	}
+	// The failed restore must not replace the live database.
+	if err := run([]string{"check", "-config", cfgPath}); err != nil {
+		t.Fatalf("check after rejected restore: %v", err)
+	}
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err == nil {
+		t.Fatal("live database was overwritten by a rejected restore")
+	}
+}
+
 func findZipFile(zr *zip.ReadCloser, name string) (*zip.File, error) {
 	for _, file := range zr.File {
 		if file.Name == name {
@@ -142,6 +177,62 @@ func findZipFile(zr *zip.ReadCloser, name string) (*zip.File, error) {
 		}
 	}
 	return nil, fmt.Errorf("archive entry %q not found", name)
+}
+
+func TestRestoreRejectsUnsafeArchivePath(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	archivePath := filepath.Join(dir, "unsafe.dkbackup")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(file)
+	dbData := []byte("database")
+	schemaData := []byte(testSchema)
+	evil := []byte("evil")
+	for name, data := range map[string][]byte{
+		"database/app.db":       dbData,
+		"schema/doketfire.yaml": schemaData,
+		"files/../escaped.txt":  evil,
+	} {
+		if err := addZipBytes(zw, name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := backupManifest{
+		Format:  "doketfire-backup",
+		Version: 1,
+		Database: backupArtifact{
+			Path: "database/app.db", SHA256: sha256Hex(dbData), Size: int64(len(dbData)),
+		},
+		Schema: backupArtifact{
+			Path: "schema/doketfire.yaml", SHA256: sha256Hex(schemaData), Size: int64(len(schemaData)),
+		},
+		Files: []backupArtifact{{
+			Path: "files/../escaped.txt", SHA256: sha256Hex(evil), Size: int64(len(evil)),
+		}},
+	}
+	manifestData, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addZipBytes(zw, "manifest.json", manifestData); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run([]string{"restore", "-config", cfgPath, "-in", archivePath}); err == nil {
+		t.Fatal("expected error for unsafe archive path")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escaped.txt")); !os.IsNotExist(err) {
+		t.Fatal("unsafe archive path escaped the restore directory")
+	}
 }
 
 func TestExtractAndVerifyRejectsChecksumMismatch(t *testing.T) {

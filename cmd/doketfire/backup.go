@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,8 +16,20 @@ import (
 	"time"
 
 	"github.com/doketfire/doketfire/internal/config"
+	"github.com/doketfire/doketfire/internal/schema"
 	"github.com/doketfire/doketfire/internal/store/sqlite"
 )
+
+const (
+	// maxBackupArtifactBytes bounds a single restored artifact so a crafted
+	// manifest cannot turn restore into an unbounded disk write. Real backups
+	// are expected to stay well below this limit.
+	maxBackupArtifactBytes = 1 << 40 // 1 TiB
+	maxBackupManifestBytes = 1 << 20 // 1 MiB
+	maxBackupSchemaBytes   = 10 << 20
+)
+
+var sqliteFileHeader = []byte("SQLite format 3\x00")
 
 type backupManifest struct {
 	Format    string           `json:"format"`
@@ -142,6 +155,10 @@ func createBackup(ctx context.Context, db *sql.DB, cfg config.Config, dst string
 		archiveFile.Close()
 		return err
 	}
+	if err := archiveFile.Sync(); err != nil {
+		archiveFile.Close()
+		return err
+	}
 	if err := archiveFile.Close(); err != nil {
 		return err
 	}
@@ -156,11 +173,17 @@ func createBackup(ctx context.Context, db *sql.DB, cfg config.Config, dst string
 }
 
 func artifactFromFile(name, diskPath string) (backupArtifact, error) {
-	data, err := os.ReadFile(diskPath)
+	file, err := os.Open(diskPath)
 	if err != nil {
 		return backupArtifact{}, fmt.Errorf("read backup artifact %q: %w", diskPath, err)
 	}
-	return backupArtifact{Path: name, SHA256: sha256Hex(data), Size: int64(len(data))}, nil
+	defer file.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, file)
+	if err != nil {
+		return backupArtifact{}, fmt.Errorf("hash backup artifact %q: %w", diskPath, err)
+	}
+	return backupArtifact{Path: name, SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}, nil
 }
 
 func sha256Hex(data []byte) string {
@@ -196,8 +219,8 @@ func addZipFile(zw *zip.Writer, name, diskPath string) error {
 }
 
 func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
-	zr, err := zip.OpenReader(src)
-	if err == nil {
+	zr, zipErr := zip.OpenReader(src)
+	if zipErr == nil {
 		defer zr.Close()
 		if err := restoreArchive(ctx, zr, cfg); err != nil {
 			return err
@@ -209,6 +232,12 @@ func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return fmt.Errorf("read backup: %w", err)
+	}
+	// Only a real SQLite database is accepted as a legacy backup. Falling back
+	// for arbitrary bytes would silently replace the live database with
+	// garbage when a .dkbackup archive is corrupt.
+	if !bytes.HasPrefix(data, sqliteFileHeader) {
+		return fmt.Errorf("read backup %s: not a Doketfire backup archive or SQLite database: %w", src, zipErr)
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o700); err != nil {
 		return err
@@ -230,11 +259,14 @@ func restoreBackup(ctx context.Context, cfg config.Config, src string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Remove(cfg.Database.Path); err != nil && !os.IsNotExist(err) {
+	if err := validateDatabase(ctx, cfg, tmpPath, false); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, cfg.Database.Path); err != nil {
-		return fmt.Errorf("install restored database: %w", err)
+	if err := removeSQLiteSidecars(cfg.Database.Path); err != nil {
+		return err
+	}
+	if err := installTempFile(tmpPath, cfg.Database.Path); err != nil {
+		return err
 	}
 	fmt.Printf("restored %s from %s\n", cfg.Database.Path, src)
 	return nil
@@ -249,10 +281,16 @@ func restoreArchive(ctx context.Context, zr *zip.ReadCloser, cfg config.Config) 
 	if err != nil {
 		return err
 	}
-	var manifest backupManifest
-	err = json.NewDecoder(reader).Decode(&manifest)
+	manifestData, readErr := io.ReadAll(io.LimitReader(reader, maxBackupManifestBytes+1))
 	reader.Close()
-	if err != nil {
+	if readErr != nil {
+		return fmt.Errorf("read backup manifest: %w", readErr)
+	}
+	if len(manifestData) > maxBackupManifestBytes {
+		return fmt.Errorf("backup manifest is too large")
+	}
+	var manifest backupManifest
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
 		return fmt.Errorf("decode backup manifest: %w", err)
 	}
 	if manifest.Format != "doketfire-backup" || manifest.Version != 1 {
@@ -260,6 +298,9 @@ func restoreArchive(ctx context.Context, zr *zip.ReadCloser, cfg config.Config) 
 	}
 	if manifest.Database.Path != "database/app.db" || manifest.Schema.Path != "schema/doketfire.yaml" {
 		return fmt.Errorf("invalid backup manifest paths")
+	}
+	if manifest.Schema.Size < 0 || manifest.Schema.Size > maxBackupSchemaBytes {
+		return fmt.Errorf("backup schema has invalid size %d", manifest.Schema.Size)
 	}
 
 	restoreDir, err := os.MkdirTemp(filepath.Dir(cfg.Database.Path), ".doketfire-restore-*")
@@ -290,18 +331,25 @@ func restoreArchive(ctx context.Context, zr *zip.ReadCloser, cfg config.Config) 
 		}
 	}
 
-	dbCfg := cfg
-	dbCfg.Database.Path = databaseTemp
-	db, err := sqlite.Open(ctx, sqliteOpts(dbCfg))
+	// Validate the schema and database before touching any live file. A bad
+	// archive must fail closed with the current deployment untouched.
+	schemaFile, err := os.Open(schemaTemp)
 	if err != nil {
-		return fmt.Errorf("open restored database: %w", err)
+		return fmt.Errorf("open restored schema: %w", err)
 	}
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return fmt.Errorf("ping restored database: %w", err)
+	_, schemaErr := schema.Parse(schemaFile)
+	schemaFile.Close()
+	if schemaErr != nil {
+		return fmt.Errorf("invalid schema in backup: %w", schemaErr)
 	}
-	db.Close()
 
+	if err := validateDatabase(ctx, cfg, databaseTemp, true); err != nil {
+		return err
+	}
+
+	if err := removeSQLiteSidecars(cfg.Database.Path); err != nil {
+		return err
+	}
 	if err := installFile(databaseTemp, cfg.Database.Path, 0o600); err != nil {
 		return err
 	}
@@ -328,6 +376,9 @@ func zipEntry(zr *zip.ReadCloser, name string) (*zip.File, error) {
 }
 
 func extractAndVerify(zr *zip.ReadCloser, artifact backupArtifact, dst string) error {
+	if artifact.Size < 0 || artifact.Size > maxBackupArtifactBytes {
+		return fmt.Errorf("backup artifact %q has invalid size %d", artifact.Path, artifact.Size)
+	}
 	entry, err := zipEntry(zr, artifact.Path)
 	if err != nil {
 		return err
@@ -345,13 +396,16 @@ func extractAndVerify(zr *zip.ReadCloser, artifact backupArtifact, dst string) e
 		return err
 	}
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hash), reader)
+	size, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(reader, artifact.Size+1))
 	closeErr := file.Close()
 	if copyErr != nil {
 		return copyErr
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if size > artifact.Size {
+		return fmt.Errorf("backup artifact %q exceeds declared size %d", artifact.Path, artifact.Size)
 	}
 	if size != artifact.Size {
 		return fmt.Errorf("backup artifact %q size mismatch: got %d, want %d", artifact.Path, size, artifact.Size)
@@ -366,12 +420,12 @@ func validBackupFilePath(name string) bool {
 	if !strings.HasPrefix(name, "files/") {
 		return false
 	}
-	rel := strings.TrimPrefix(name, "files/")
-	if rel == "" || strings.HasPrefix(rel, "/") {
+	rel := filepath.FromSlash(strings.TrimPrefix(name, "files/"))
+	if rel == "" || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
 		return false
 	}
-	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
-	return clean != ".." && !strings.HasPrefix(clean, "../") && !strings.Contains(clean, "\\")
+	clean := filepath.Clean(rel)
+	return clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
 func installFile(src, dst string, mode os.FileMode) error {
@@ -399,12 +453,32 @@ func installFile(src, dst string, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-		return err
+	return installTempFile(tmpPath, dst)
+}
+
+// installTempFile moves a prepared temp file into place. Rename is atomic when
+// the destination does not exist (or on Unix where rename replaces files). On
+// Windows the existing destination is moved aside first and restored if the
+// final rename fails, so a failed restore never leaves the path missing.
+func installTempFile(tmpPath, dst string) error {
+	if err := os.Rename(tmpPath, dst); err == nil {
+		return nil
+	}
+	backup := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
+	if err := os.Rename(dst, backup); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("prepare install %s: %w", dst, err)
+		}
+		if err := os.Rename(tmpPath, dst); err != nil {
+			return fmt.Errorf("install restored file %s: %w", dst, err)
+		}
+		return nil
 	}
 	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Rename(backup, dst)
 		return fmt.Errorf("install restored file %s: %w", dst, err)
 	}
+	_ = os.Remove(backup)
 	return nil
 }
 
@@ -421,11 +495,69 @@ func installDirectory(src, dst string) error {
 	if err := copyDirectory(src, tmp); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(dst); err != nil {
-		return err
+	return installTempDir(tmp, dst)
+}
+
+func installTempDir(tmp, dst string) error {
+	if err := os.Rename(tmp, dst); err == nil {
+		return nil
+	}
+	backup := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
+	if err := os.Rename(dst, backup); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("prepare install %s: %w", dst, err)
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return fmt.Errorf("install restored files: %w", err)
+		}
+		return nil
 	}
 	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Rename(backup, dst)
 		return fmt.Errorf("install restored files: %w", err)
+	}
+	_ = os.RemoveAll(backup)
+	return nil
+}
+
+func validateDatabase(ctx context.Context, cfg config.Config, path string, requireMigrations bool) error {
+	dbCfg := cfg
+	dbCfg.Database.Path = path
+	db, err := sqlite.Open(ctx, sqliteOpts(dbCfg))
+	if err != nil {
+		return fmt.Errorf("open restored database: %w", err)
+	}
+	defer func() {
+		_ = db.Close()
+		_ = removeSQLiteSidecars(path)
+	}()
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping restored database: %w", err)
+	}
+	var check string
+	if err := db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&check); err != nil {
+		return fmt.Errorf("check restored database: %w", err)
+	}
+	if check != "ok" {
+		return fmt.Errorf("restored database failed integrity check: %s", check)
+	}
+	if requireMigrations {
+		var migrations int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM _dk_migrations`).Scan(&migrations); err != nil {
+			return fmt.Errorf("restored database is not a Doketfire database: %w", err)
+		}
+	}
+	return nil
+}
+
+// removeSQLiteSidecars clears WAL/journal state belonging to the previous
+// database. Leaving an old -wal behind would let SQLite replay stale pages
+// into the freshly restored database.
+func removeSQLiteSidecars(path string) error {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale SQLite file %s: %w", path+suffix, err)
+		}
 	}
 	return nil
 }
