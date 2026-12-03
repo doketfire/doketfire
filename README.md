@@ -255,6 +255,24 @@ docker exec -it doketfire doketfire superuser \
 
 ---
 
+## Releases
+
+Pushing a tag that matches `v*.*.*` runs `.github/workflows/release.yml`. GoReleaser builds Linux, macOS and Windows archives for `amd64` and `arm64`, attaches a CycloneDX SBOM per archive, writes `checksums.txt`, and signs it with keyless cosign. The GitHub release is created as a draft for review.
+
+Verify a download set with cosign (replace the tag if needed) and the checksums:
+
+```bash
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity 'https://github.com/doketfire/doketfire/.github/workflows/release.yml@refs/tags/v1.0.0' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  checksums.txt
+
+sha256sum --check checksums.txt
+```
+
+---
+
 ## Development
 
 ```bash

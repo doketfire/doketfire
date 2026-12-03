@@ -52,6 +52,9 @@ Thumbs.db
 *.log
 *.tmp
 
+# GoReleaser output
+/dist/
+
 # Proposals (dev-only, not committed)
 /propuestas/
 /examples/nexo-desk
