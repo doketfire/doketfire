@@ -22,6 +22,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Database.Engine != "sqlite" || cfg.Database.Synchronous != "NORMAL" || cfg.Database.MaxOpenConns != 4 {
 		t.Fatalf("Database = %+v", cfg.Database)
 	}
+	if cfg.Database.OptimizeInterval != 24*time.Hour {
+		t.Fatalf("OptimizeInterval = %v", cfg.Database.OptimizeInterval)
+	}
 	if cfg.Query.DefaultLimit != 50 || cfg.Query.MaxLimit != 500 {
 		t.Fatalf("Query = %+v", cfg.Query)
 	}
@@ -48,6 +51,7 @@ database:
   busy_timeout: 8s
   max_open_conns: 8
   synchronous: full
+  optimize_interval: 2h
 query:
   default_limit: 25
   max_limit: 250
@@ -69,6 +73,7 @@ observability:
 	t.Setenv("DOKET_HTTP", "127.0.0.1:8123")
 	t.Setenv("DOKET_CORS", "https://a.test, https://b.test")
 	t.Setenv("DOKET_DB_MAX_OPEN_CONNS", "12")
+	t.Setenv("DOKET_DB_OPTIMIZE_INTERVAL", "45m")
 	t.Setenv("DOKET_REALTIME_BATCH_LIMIT", "75")
 	t.Setenv("DOKET_REALTIME_POLL_INTERVAL", "250ms")
 	t.Setenv("DOKET_METRICS", "true")
@@ -88,6 +93,9 @@ observability:
 	}
 	if cfg.Database.MaxOpenConns != 12 || cfg.Database.Synchronous != "FULL" || cfg.Database.BusyTimeout != 8*time.Second {
 		t.Fatalf("Database = %+v", cfg.Database)
+	}
+	if cfg.Database.OptimizeInterval != 45*time.Minute {
+		t.Fatalf("OptimizeInterval = %v", cfg.Database.OptimizeInterval)
 	}
 	if cfg.Realtime.BatchLimit != 75 || cfg.Realtime.PollInterval != 250*time.Millisecond ||
 		cfg.Realtime.Heartbeat != 10*time.Second || cfg.Realtime.RetentionDays != 3 ||
@@ -170,6 +178,7 @@ func TestValidateErrors(t *testing.T) {
 		{"empty db path", func(c *Config) { c.Database.Path = "" }, "database.path"},
 		{"bad max open", func(c *Config) { c.Database.MaxOpenConns = 0 }, "max_open_conns"},
 		{"bad sync", func(c *Config) { c.Database.Synchronous = "OFF" }, "synchronous"},
+		{"negative optimize", func(c *Config) { c.Database.OptimizeInterval = -time.Second }, "optimize_interval"},
 		{"limit inversion", func(c *Config) { c.Query.DefaultLimit = 600; c.Query.MaxLimit = 500 }, "default_limit"},
 		{"bad refresh ttl", func(c *Config) { c.Auth.RefreshTTL = time.Minute }, "refresh_ttl"},
 		{"bad poll interval", func(c *Config) { c.Realtime.PollInterval = 0 }, "poll_interval"},

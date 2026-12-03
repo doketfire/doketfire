@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/doketfire/doketfire/internal/config"
 )
@@ -113,6 +114,25 @@ func TestNewWiresV1Services(t *testing.T) {
 	if !strings.Contains(metrics, "doketfire_realtime_clients") ||
 		!strings.Contains(metrics, "doketfire_realtime_lag") {
 		t.Fatalf("metrics missing realtime gauges:\n%s", metrics)
+	}
+
+	app.Config.Database.OptimizeInterval = 10 * time.Millisecond
+	optCtx, stopOptimizer := context.WithCancel(context.Background())
+	optimizerDone := make(chan struct{})
+	go func() {
+		app.runOptimizer(optCtx)
+		close(optimizerDone)
+	}()
+	select {
+	case <-optimizerDone:
+		t.Fatal("optimizer exited before shutdown")
+	case <-time.After(30 * time.Millisecond):
+	}
+	stopOptimizer()
+	select {
+	case <-optimizerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("optimizer did not stop")
 	}
 }
 

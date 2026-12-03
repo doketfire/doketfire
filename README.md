@@ -196,6 +196,7 @@ server:
 database:
   engine: sqlite
   path: ./data/app.db
+  optimize_interval: 24h
 auth:
   providers: ["password"]
   roles: ["anon", "user", "admin"]
@@ -214,11 +215,13 @@ Common environment variables:
 | `DOKET_CORS` | *(empty)* | Comma-separated origins, or `*` |
 | `DOKET_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` behind a reverse proxy |
 | `DOKET_DB_PATH` | `./data/app.db` | SQLite database file |
+| `DOKET_DB_OPTIMIZE_INTERVAL` | `24h` | `PRAGMA optimize` interval; `0` disables it |
 | `DOKET_STORAGE_LOCAL_DIR` | `./data/files` | Local file storage directory |
 | `DOKET_AUTH_JWT_SECRET` | generated | JWT signing secret |
 | `DOKET_AUTH_ACCESS_TTL` | `15m` | Access-token lifetime |
 | `DOKET_AUTH_REFRESH_TTL` | `720h` | Refresh-token lifetime |
 | `DOKET_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `DOKET_METRICS` | `true` | Expose Prometheus metrics at `/metrics` |
 
 Panel settings such as the title, CORS origins, authentication rate limit and log retention are stored in `_dk_settings` and can be edited at `/_/` under **Ajustes**.
 

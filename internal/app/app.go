@@ -40,6 +40,9 @@ import (
 )
 
 // App owns the v1 services and the HTTP listener.
+// optimizeTimeout bounds PRAGMA optimize so shutdown cannot hang on a busy DB.
+const optimizeTimeout = 30 * time.Second
+
 type App struct {
 	Config  config.Config
 	Version string
@@ -233,6 +236,12 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}()
 
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.runOptimizer(runCtx)
+	}()
+
 	errCh := make(chan error, 1)
 	a.wg.Add(1)
 	go func() {
@@ -267,6 +276,35 @@ func (a *App) Run(ctx context.Context) error {
 			return fmt.Errorf("http shutdown: %w", err)
 		}
 		return nil
+	}
+}
+
+// runOptimizer refreshes SQLite planner statistics periodically and once at
+// shutdown, as recommended by PRAGMA optimize. An interval of zero disables
+// the scheduler; callers that never call Run skip it entirely.
+func (a *App) runOptimizer(ctx context.Context) {
+	interval := a.Config.Database.OptimizeInterval
+	if interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			a.optimizeDatabase(context.Background())
+			return
+		case <-ticker.C:
+			a.optimizeDatabase(ctx)
+		}
+	}
+}
+
+func (a *App) optimizeDatabase(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, optimizeTimeout)
+	defer cancel()
+	if _, err := a.DB.ExecContext(ctx, "PRAGMA optimize"); err != nil && !errors.Is(err, context.Canceled) {
+		a.Logger.Warn("database optimize failed", "err", err)
 	}
 }
 

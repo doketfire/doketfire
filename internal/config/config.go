@@ -55,6 +55,9 @@ type DatabaseConfig struct {
 	BusyTimeout  time.Duration `yaml:"busy_timeout"`
 	MaxOpenConns int           `yaml:"max_open_conns"`
 	Synchronous  string        `yaml:"synchronous"` // NORMAL | FULL
+	// OptimizeInterval runs PRAGMA optimize periodically and once at shutdown.
+	// Zero disables it.
+	OptimizeInterval time.Duration `yaml:"optimize_interval"`
 }
 
 // AuthConfig configures authentication providers, roles, and token TTLs.
@@ -127,11 +130,12 @@ func Default() Config {
 			},
 		},
 		Database: DatabaseConfig{
-			Engine:       "sqlite",
-			Path:         "./data/app.db",
-			BusyTimeout:  5 * time.Second,
-			MaxOpenConns: 4,
-			Synchronous:  "NORMAL",
+			Engine:           "sqlite",
+			Path:             "./data/app.db",
+			BusyTimeout:      5 * time.Second,
+			MaxOpenConns:     4,
+			Synchronous:      "NORMAL",
+			OptimizeInterval: 24 * time.Hour,
 		},
 		Auth: AuthConfig{
 			Providers:  []string{"password"},
@@ -283,6 +287,9 @@ func applyEnv(cfg *Config) error {
 		return err
 	}
 	if err := applyIntEnv(&cfg.Database.MaxOpenConns, "DOKET_DB_MAX_OPEN_CONNS"); err != nil {
+		return err
+	}
+	if err := applyDurationEnv(&cfg.Database.OptimizeInterval, "DOKET_DB_OPTIMIZE_INTERVAL"); err != nil {
 		return err
 	}
 	if err := applyDurationEnv(&cfg.Auth.AccessTTL, "DOKET_AUTH_ACCESS_TTL"); err != nil {
@@ -462,6 +469,9 @@ func (c Config) Validate() error {
 	}
 	if c.Database.Synchronous != "NORMAL" && c.Database.Synchronous != "FULL" {
 		return fmt.Errorf("config: database.synchronous must be NORMAL or FULL, got %q", c.Database.Synchronous)
+	}
+	if c.Database.OptimizeInterval < 0 {
+		return errors.New("config: database.optimize_interval cannot be negative")
 	}
 
 	if len(c.Auth.Providers) == 0 {
