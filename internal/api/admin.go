@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -381,16 +382,26 @@ func (s *Server) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminService(w, r) {
 		return
 	}
-	data, err := s.admin.Backup(r.Context())
+	path, err := s.admin.CreateBackup(r.Context())
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer os.Remove(path)
+	file, err := os.Open(path)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
 	w.Header().Set("Content-Disposition", `attachment; filename="doketfire-backup.db"`)
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	http.ServeContent(w, r, "doketfire-backup.db", info.ModTime(), file)
 }
 
 func (s *Server) handleAdminCompact(w http.ResponseWriter, r *http.Request) {

@@ -732,26 +732,29 @@ func (s *Service) Check(ctx context.Context) (CheckReport, error) {
 }
 
 // Backup creates a consistent SQLite snapshot and returns its bytes.
-func (s *Service) Backup(ctx context.Context) ([]byte, error) {
-	file, err := os.CreateTemp("", "doketfire-backup-*.db")
+// CreateBackup writes a consistent SQLite snapshot to a temporary file and
+// returns its path. The file is created next to the database when known so the
+// snapshot uses the same volume and disk space. The caller must remove it.
+func (s *Service) CreateBackup(ctx context.Context) (string, error) {
+	dir := ""
+	if path := strings.TrimSpace(s.opts.DBPath); path != "" {
+		dir = filepath.Dir(path)
+	}
+	file, err := os.CreateTemp(dir, ".doketfire-backup-*.db")
 	if err != nil {
-		return nil, fmt.Errorf("admin: backup: %w", err)
+		return "", fmt.Errorf("admin: backup: %w", err)
 	}
 	name := file.Name()
 	_ = file.Close()
 	_ = os.Remove(name)
-	defer os.Remove(name)
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, name); err != nil {
-		return nil, fmt.Errorf("admin: backup: %w", err)
+		_ = os.Remove(name)
+		return "", fmt.Errorf("admin: backup: %w", err)
 	}
-	data, err := os.ReadFile(name)
-	if err != nil {
-		return nil, fmt.Errorf("admin: read backup: %w", err)
-	}
-	return data, nil
+	return name, nil
 }
 
 // CompactReport describes a VACUUM run.
