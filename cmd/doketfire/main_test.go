@@ -40,6 +40,27 @@ func TestRunVersionHelpAndUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestInitCommandCreatesSafeProjectScaffold(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	if err := run([]string{"init", dir}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	for _, name := range []string{"doketfire.yaml", "config.yaml", ".gitignore", "README.md"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("generated %s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "data")); !os.IsNotExist(err) {
+		t.Fatalf("init must not create runtime data: %v", err)
+	}
+	if err := run([]string{"init", dir}); err == nil {
+		t.Fatal("expected init to refuse overwriting generated files")
+	}
+	if err := run([]string{"init", dir, "extra"}); err == nil {
+		t.Fatal("expected init to reject multiple directories")
+	}
+}
+
 func TestServeRejectsUnknownFlagsAndMissingConfig(t *testing.T) {
 	if err := run([]string{"serve", "--invalid-unknown-flag"}); err == nil {
 		t.Fatal("expected error for unknown flag")

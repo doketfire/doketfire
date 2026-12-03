@@ -28,6 +28,7 @@ var version = "dev"
 const usage = `usage: doketfire <command> [options]
 
 commands:
+  init        create a minimal SQLite project scaffold
   serve       run the v1 HTTP server
   backup      create a logical backup archive (-out file)
   restore     restore a backup archive or legacy SQLite file (-in file)
@@ -51,6 +52,8 @@ func run(args []string) error {
 		return serveCommand(nil)
 	}
 	switch args[0] {
+	case "init":
+		return initCommand(args[1:])
 	case "version", "--version", "-v":
 		fmt.Println(version)
 		return nil

@@ -162,6 +162,7 @@ data: {"seq":1042,"action":"create","collection":"posts","id":"01J...","record":
 ## CLI
 
 ```text
+doketfire init      [directory]                  create a minimal SQLite project scaffold
 doketfire serve     [-config FILE]                  run the HTTP server
 doketfire check     [-config FILE]                  validate config, schema and database
 doketfire doctor    [-config FILE]                  check integrity, drift, migrations, permissions and disk space
@@ -174,6 +175,8 @@ doketfire help                                      print usage
 ```
 
 `-config` points to an optional runtime YAML file. When omitted, Doketfire uses defaults plus `DOKET_*` environment variables.
+
+`doketfire init my-app` creates `doketfire.yaml`, `config.yaml`, `.gitignore` and a short project README without overwriting existing files. It does not create a database or runtime data until the server starts.
 
 ---
 
