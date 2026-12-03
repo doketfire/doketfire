@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -142,6 +143,37 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 
 	if err := run([]string{"restore", "-config", restoredCfg, "-in", filepath.Join(dir, "missing.dkbackup")}); err == nil {
 		t.Fatal("expected error for missing backup")
+	}
+}
+
+func TestBackupDestinationInsideStorageIsNotArchived(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, _ := writeProject(t, dir, "app.db")
+	localDir := filepath.Join(dir, "files")
+	if err := os.MkdirAll(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "hello.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"superuser", "-config", cfgPath,
+		"-email", "admin@example.com", "-password", "super-secret-123"}); err != nil {
+		t.Fatalf("create superuser: %v", err)
+	}
+
+	backup := filepath.Join(localDir, "backup.dkbackup")
+	if err := run([]string{"backup", "-config", cfgPath, "-out", backup}); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	zr, err := zip.OpenReader(backup)
+	if err != nil {
+		t.Fatalf("open backup: %v", err)
+	}
+	defer zr.Close()
+	for _, entry := range zr.File {
+		if entry.Name == "files/backup.dkbackup" || strings.Contains(entry.Name, ".doketfire-") {
+			t.Fatalf("backup archived its own temporary file %q", entry.Name)
+		}
 	}
 }
 

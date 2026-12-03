@@ -106,12 +106,25 @@ func createBackup(ctx context.Context, db *sql.DB, cfg config.Config, dst string
 		Database: dbArtifact, Schema: schemaArtifact, Files: []backupArtifact{},
 	}
 	if strings.TrimSpace(cfg.Storage.LocalDir) != "" {
-		root := cfg.Storage.LocalDir
-		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		root, err := filepath.Abs(cfg.Storage.LocalDir)
+		if err != nil {
+			archiveFile.Close()
+			return err
+		}
+		// Never archive the backup's own temporary files. This matters when
+		// -out points inside the storage directory.
+		skip := map[string]struct{}{dbPath: {}, archivePath: {}, target: {}}
+		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
+			if _, ok := skip[path]; ok {
+				return nil
+			}
 			if entry.IsDir() {
+				return nil
+			}
+			if strings.HasPrefix(entry.Name(), ".doketfire-") {
 				return nil
 			}
 			info, err := entry.Info()
