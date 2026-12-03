@@ -14,6 +14,7 @@ function schemaType(field) {
 /** Tipo de control que corresponde a un campo del schema. */
 export function fieldKind(field) {
   const type = schemaType(field)
+  if (field?.ref?.table) return 'relation'
   if (type === 'enum' || (Array.isArray(field?.enum) && field.enum.length > 0)) return 'enum'
   if (type === 'timestamp') return 'timestamp'
   if (type === 'json' || type === 'object') return 'json'
@@ -94,6 +95,35 @@ export function defaultFormValues(fields = []) {
   const values = {}
   for (const field of fields) values[field.name] = formValue(field, undefined)
   return values
+}
+
+const RELATION_SYSTEM_FIELDS = new Set(['id', 'created', 'updated', 'version', 'passwordHash', 'tokenKey', 'verified'])
+const RELATION_LABEL_PRIORITY = ['title', 'name', 'label', 'slug', 'email']
+
+/** Nombre que usa el panel para una tabla referenciada. */
+export function relationCollectionName(table) {
+  return table === '_dk_users' ? 'users' : String(table || '')
+}
+
+/** Campo legible que se usa como etiqueta en un selector de relación. */
+export function relationLabelField(fields = []) {
+  const candidates = (fields || []).filter((field) => {
+    const name = String(field?.name || '')
+    if (!name || RELATION_SYSTEM_FIELDS.has(name)) return false
+    return !name.toLowerCase().includes('password')
+  })
+  const text = candidates.filter((field) => ['text', 'uuid', 'enum'].includes(schemaType(field)))
+  for (const name of RELATION_LABEL_PRIORITY) {
+    if (text.some((field) => field.name === name)) return name
+  }
+  return text[0]?.name || 'id'
+}
+
+/** Etiqueta de una opción de relación, con el ID como último recurso. */
+export function relationLabel(record, labelField = 'id') {
+  const value = record?.[labelField]
+  if (value === null || value === undefined || value === '') return String(record?.id ?? '')
+  return String(value)
 }
 
 function textLength(value) {

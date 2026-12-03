@@ -5,6 +5,9 @@ import {
   fieldKind,
   formValue,
   parseFormValue,
+  relationCollectionName,
+  relationLabel,
+  relationLabelField,
   timestampInputValue,
   timestampJSONValue,
 } from './record-form.js'
@@ -26,6 +29,35 @@ describe('fieldKind', () => {
     expect(fieldKind({ schemaType: 'boolean', type: 'bool' })).toBe('bool')
     expect(fieldKind({ schemaType: 'json', type: 'object' })).toBe('json')
     expect(fieldKind({ type: 'array' })).toBe('array')
+    expect(fieldKind({ schemaType: 'uuid', type: 'string', ref: { table: 'users' } })).toBe('relation')
+  })
+})
+
+describe('relaciones', () => {
+  it('elige una etiqueta legible y evita campos internos', () => {
+    expect(relationLabelField([
+      { name: 'id', schemaType: 'uuid' },
+      { name: 'email', schemaType: 'text' },
+      { name: 'role', schemaType: 'text' },
+      { name: 'verified', schemaType: 'boolean' },
+    ])).toBe('email')
+    expect(relationLabelField([
+      { name: 'id', schemaType: 'uuid' },
+      { name: 'body', schemaType: 'text' },
+      { name: 'title', schemaType: 'text' },
+    ])).toBe('title')
+    expect(relationLabelField([{ name: 'id', schemaType: 'uuid' }])).toBe('id')
+  })
+
+  it('usa el valor de la etiqueta y cae al ID si falta', () => {
+    expect(relationLabel({ id: '01J', email: 'a@example.com' }, 'email')).toBe('a@example.com')
+    expect(relationLabel({ id: '01J' }, 'email')).toBe('01J')
+  })
+
+  it('traduce la tabla interna de usuarios al nombre del panel', () => {
+    expect(relationCollectionName('_dk_users')).toBe('users')
+    expect(relationCollectionName('posts')).toBe('posts')
+    expect(relationCollectionName(undefined)).toBe('')
   })
 })
 

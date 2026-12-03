@@ -3,7 +3,15 @@
   import { api } from '../lib/api.js'
   import { SYSTEM_FIELDS } from '../lib/api-reference.js'
   import { formatDate, formatNumber, truncate } from '../lib/format.js'
-  import { buildRecordBody, defaultFormValues, fieldKind, formValue } from '../lib/record-form.js'
+  import {
+    buildRecordBody,
+    defaultFormValues,
+    fieldKind,
+    formValue,
+    relationCollectionName,
+    relationLabel,
+    relationLabelField,
+  } from '../lib/record-form.js'
   import { notify, openCollection } from '../lib/stores.js'
   import ApiReference from '../lib/components/ApiReference.svelte'
   import Icon from '../lib/components/Icon.svelte'
@@ -40,6 +48,9 @@
   let savingRecord = $state(false)
   let recordValues = $state({})
   let recordErrors = $state({})
+  let relationOptions = $state({})
+  let relationErrors = $state({})
+  let relationLoading = $state(false)
 
   let deleteRecordTarget = $state(null)
   let deleteRecordOpen = $state(false)
@@ -172,7 +183,7 @@
     loadRecords()
   }
 
-  function openRecord(record = null) {
+  async function openRecord(record = null) {
     recordMode = record ? 'edit' : 'create'
     recordId = record?.id || ''
     recordJson = JSON.stringify(record || {}, null, 2)
@@ -181,6 +192,48 @@
       recordValues = { ...recordValues, role: recordValues.role || 'user', password: '' }
     }
     recordOpen = true
+    await loadRelationOptions()
+  }
+
+  async function loadRelationOptions() {
+    const fields = formFields.filter((field) => field.kind === 'relation' && field.ref?.table)
+    relationErrors = {}
+    if (!fields.length) {
+      relationOptions = {}
+      return
+    }
+    relationLoading = true
+    try {
+      const tables = [...new Set(fields.map((field) => relationCollectionName(field.ref.table)))]
+      const entries = await Promise.all(
+        tables.map(async (table) => {
+          const target = await api(`/api/admin/collections/${encodeURIComponent(table)}`, {
+            key: `relation-detail-${table}`,
+          })
+          const page = await api(`/api/admin/collections/${encodeURIComponent(table)}/records`, {
+            params: { limit: 200 },
+          })
+          return [table, { labelField: relationLabelField(target?.fields), items: page?.items || [] }]
+        })
+      )
+      relationOptions = Object.fromEntries(entries)
+    } catch (error) {
+      relationOptions = {}
+      relationErrors = { all: error instanceof Error ? error.message : String(error) }
+    } finally {
+      relationLoading = false
+    }
+  }
+
+  function relationItems(field) {
+    const entry = relationOptions[relationCollectionName(field.ref?.table)]
+    const key = field.ref?.field || 'id'
+    const items = entry?.items || []
+    const current = recordValues[field.name]
+    if (current && !items.some((item) => String(item[key]) === String(current))) {
+      return [{ id: current, [key]: current }, ...items]
+    }
+    return items
   }
 
   function syncFormFromJson(source, { defaults = false } = {}) {
@@ -612,6 +665,16 @@
                   <option value={option}>{option}</option>
                 {/each}
               </select>
+            {:else if field.kind === 'relation'}
+              <select id={`rec-${field.name}`} class="input" bind:value={recordValues[field.name]} disabled={relationLoading}>
+                <option value="">{relationLoading ? 'Cargando…' : '—'}</option>
+                {#each relationItems(field) as item (item.id)}
+                  <option value={item[field.ref.field || 'id']}>
+                    {truncate(relationLabel(item, relationOptions[relationCollectionName(field.ref.table)]?.labelField), 80)}
+                  </option>
+                {/each}
+              </select>
+              {#if relationErrors.all}<span class="field-hint field-error">{relationErrors.all}</span>{/if}
             {:else if field.kind === 'timestamp'}
               <input
                 id={`rec-${field.name}`}
