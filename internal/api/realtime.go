@@ -27,25 +27,33 @@ type realtimeSubscribeRequest struct {
 func (s *Server) configureRealtime() {
 	s.realtime.Hub.SetAccess(
 		func(p authn.Principal, operation schema.Action, collection string, record map[string]any) (bool, error) {
-			t, ok := s.schema.Table(collection)
+			snapshot := s.liveSchema.Load()
+			if snapshot == nil || snapshot.policy == nil {
+				return false, nil
+			}
+			t, ok := snapshot.schema.Table(collection)
 			if !ok || !t.Realtime || record == nil {
 				return false, nil
 			}
 			switch operation {
 			case schema.ActionList:
-				return s.policy.Allow(schema.ActionList, t, p, record, nil)
+				return snapshot.policy.Allow(schema.ActionList, t, p, record, nil)
 			case schema.ActionRead:
-				return s.policy.CanRead(t, p, record)
+				return snapshot.policy.CanRead(t, p, record)
 			default:
 				return false, nil
 			}
 		},
 		func(p authn.Principal, collection string, record map[string]any) (map[string]any, error) {
-			t, ok := s.schema.Table(collection)
+			snapshot := s.liveSchema.Load()
+			if snapshot == nil || snapshot.policy == nil {
+				return nil, errors.New("realtime: policy is unavailable")
+			}
+			t, ok := snapshot.schema.Table(collection)
 			if !ok {
 				return nil, errors.New("realtime: unknown collection")
 			}
-			return s.policy.Project(t, p, record)
+			return snapshot.policy.Project(t, p, record)
 		},
 	)
 }

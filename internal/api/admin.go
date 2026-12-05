@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -10,6 +12,9 @@ import (
 	"github.com/doketfire/doketfire/internal/apperr"
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/authn"
+	"github.com/doketfire/doketfire/internal/policy"
+	"github.com/doketfire/doketfire/internal/schema"
+	"github.com/doketfire/doketfire/internal/store/migrate"
 )
 
 // declarativeSchemaError explains why the panel cannot mutate the schema.
@@ -65,7 +70,189 @@ func (s *Server) handleAdminCollectionDetail(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleAdminCollectionMutation(w http.ResponseWriter, r *http.Request) {
-	s.writeError(w, r, declarativeSchemaError)
+	if r.Method != http.MethodPatch {
+		s.writeError(w, r, declarativeSchemaError)
+		return
+	}
+	if !s.requireAdminService(w, r) {
+		return
+	}
+	s.schemaGate.Lock()
+	defer s.schemaGate.Unlock()
+	if s.schemaDiverged.Load() {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeUnavailable,
+			"schema state is uncertain; restart the server to recover from doketfire.yaml", nil))
+		return
+	}
+	if s.schemaPath == "" {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeConflict,
+			"schema file path is not configured", nil))
+		return
+	}
+	if s.db == nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal,
+			"database is not configured for live schema updates", nil))
+		return
+	}
+
+	var request struct {
+		Fields []struct {
+			Name      string           `json:"name"`
+			Type      schema.FieldType `json:"type"`
+			Required  bool             `json:"required"`
+			Unique    bool             `json:"unique"`
+			Default   *json.RawMessage `json:"default"`
+			Enum      []string         `json:"enum"`
+			Reference string           `json:"references"`
+		} `json:"fields"`
+	}
+	if err := s.decodeJSON(w, r, &request); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	name := r.PathValue("name")
+	if name == "users" || strings.HasPrefix(name, "_dk_") {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeConflict,
+			"system collections cannot be changed", nil))
+		return
+	}
+	if _, ok := s.schema.Table(name); !ok {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeNotFound,
+			"collection not found", nil))
+		return
+	}
+	fields := make([]*schema.Field, 0, len(request.Fields))
+	for _, field := range request.Fields {
+		if field.Reference != "" {
+			s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeValidation,
+				fmt.Sprintf("field %q: references are not supported for additive fields", field.Name), nil))
+			return
+		}
+		var defaultValue any
+		if field.Default != nil {
+			if strings.TrimSpace(string(*field.Default)) == "null" {
+				s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeValidation,
+					fmt.Sprintf("field %q: null is not a supported default", field.Name), nil))
+				return
+			}
+			if err := json.Unmarshal(*field.Default, &defaultValue); err != nil {
+				s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeValidation,
+					fmt.Sprintf("field %q: invalid default", field.Name), err))
+				return
+			}
+		}
+		fields = append(fields, &schema.Field{
+			Name: field.Name, Type: field.Type, Required: field.Required, Unique: field.Unique,
+			Default: defaultValue, Enum: field.Enum,
+		})
+	}
+
+	original, err := os.ReadFile(s.schemaPath)
+	if err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not read schema file", err))
+		return
+	}
+	fileSchema, err := schema.Parse(strings.NewReader(string(original)))
+	if err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not parse schema file", err))
+		return
+	}
+	fileHash, err := schema.Hash(fileSchema)
+	if err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not hash schema file", err))
+		return
+	}
+	currentHash, err := schema.Hash(s.schema)
+	if err != nil || fileHash != currentHash {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeConflict,
+			"schema file changed outside the running server; restart to load the canonical schema", err))
+		return
+	}
+	updatedBytes, updatedSchema, err := schema.AddFieldsBytes(original, name, fields)
+	if err != nil {
+		s.writeSchemaEditError(w, r, err)
+		return
+	}
+
+	nextQuery, err := s.query.WithSchema(updatedSchema)
+	if err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not prepare updated query service", err))
+		return
+	}
+	var nextPolicy = s.policy
+	if s.policy != nil {
+		nextPolicy, err = policy.New(updatedSchema)
+		if err != nil {
+			s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeValidation, "updated policy schema is invalid", err))
+			return
+		}
+	}
+	openAPI, err := schema.OpenAPI(updatedSchema)
+	if err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not prepare updated API schema", err))
+		return
+	}
+	openAPI = augmentOpenAPI(openAPI)
+
+	// YAML is written first: after a crash, startup migration can always move
+	// the database forward to the canonical file. On an in-process DB failure,
+	// restore the old bytes before allowing requests to continue.
+	if err := schema.WriteFileAtomic(s.schemaPath, updatedBytes); err != nil {
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal, "could not persist schema file", err))
+		return
+	}
+	if s.realtime != nil {
+		s.realtime.Store.SetSchema(updatedSchema)
+	}
+	if _, err := migrate.ApplySchema(r.Context(), s.db, updatedSchema); err != nil {
+		if s.realtime != nil {
+			s.realtime.Store.SetSchema(s.schema)
+		}
+		if restoreErr := schema.WriteFileAtomic(s.schemaPath, original); restoreErr != nil {
+			s.schemaDiverged.Store(true)
+			s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeUnavailable,
+				"database migration failed and the schema file could not be restored; restart the server to recover", restoreErr))
+			return
+		}
+		s.writeError(w, r, apperr.E("api.admin.schema", apperr.CodeInternal,
+			"database migration failed; the previous schema file was restored", err))
+		return
+	}
+
+	s.schema = updatedSchema
+	s.query = nextQuery
+	s.policy = nextPolicy
+	s.openapi = openAPI
+	s.admin.SetSchemaRuntime(updatedSchema, nextQuery, nextPolicy)
+	s.liveSchema.Store(&apiSchemaSnapshot{schema: updatedSchema, policy: nextPolicy})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"applied":         true,
+		"restartRequired": false,
+		"message":         "Schema saved and applied; the new fields are active.",
+	})
+}
+
+func (s *Server) writeSchemaEditError(w http.ResponseWriter, r *http.Request, err error) {
+	code := apperr.CodeInternal
+	message := "could not validate schema change"
+	switch {
+	case strings.Contains(err.Error(), "already exists"):
+		code, message = apperr.CodeConflict, err.Error()
+	case strings.Contains(err.Error(), "does not exist"):
+		code, message = apperr.CodeNotFound, err.Error()
+	case strings.Contains(err.Error(), "invalid") ||
+		strings.Contains(err.Error(), "required") ||
+		strings.Contains(err.Error(), "unsupported") ||
+		strings.Contains(err.Error(), "not supported") ||
+		strings.Contains(err.Error(), "at least") ||
+		strings.Contains(err.Error(), "cannot") ||
+		strings.Contains(err.Error(), "must") ||
+		strings.Contains(err.Error(), "duplicate") ||
+		strings.Contains(err.Error(), "reserved"):
+		code, message = apperr.CodeValidation, err.Error()
+	}
+	s.writeError(w, r, apperr.E("api.admin.schema", code, message, err))
 }
 
 func (s *Server) handleAdminCollectionRecords(w http.ResponseWriter, r *http.Request) {

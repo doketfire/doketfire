@@ -107,6 +107,14 @@ func (s *Service) SetOnSettingsChange(fn func(Settings)) {
 	s.mu.Unlock()
 }
 
+// SetSchemaRuntime replaces the immutable schema dependencies after a live
+// schema migration. The API coordinates this swap with its request gate.
+func (s *Service) SetSchemaRuntime(sch *schema.Schema, querySvc *query.Service, pol *policy.Engine) {
+	s.schema = sch
+	s.query = querySvc
+	s.policy = pol
+}
+
 // Collection is one row of the panel collection list.
 type Collection struct {
 	Name          string `json:"name"`

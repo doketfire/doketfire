@@ -45,8 +45,14 @@ type dbObject struct {
 	sql  string
 }
 
+type schemaDB interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // EnsureSchemaTable creates _dk_schema if needed.
-func EnsureSchemaTable(ctx context.Context, db DB) error {
+func EnsureSchemaTable(ctx context.Context, db schemaDB) error {
 	if _, err := db.ExecContext(ctx, createSchemaTableSQL); err != nil {
 		return fmt.Errorf("migrate: ensure %s table: %w", schemaTable, err)
 	}
@@ -54,7 +60,7 @@ func EnsureSchemaTable(ctx context.Context, db DB) error {
 }
 
 // ReadSchemaState reads the single _dk_schema row.
-func ReadSchemaState(ctx context.Context, db DB) (SchemaState, error) {
+func ReadSchemaState(ctx context.Context, db schemaDB) (SchemaState, error) {
 	if err := EnsureSchemaTable(ctx, db); err != nil {
 		return SchemaState{}, err
 	}
@@ -73,7 +79,7 @@ func ReadSchemaState(ctx context.Context, db DB) (SchemaState, error) {
 }
 
 // WriteSchemaState upserts the single _dk_schema row.
-func WriteSchemaState(ctx context.Context, db DB, state SchemaState) error {
+func WriteSchemaState(ctx context.Context, db schemaDB, state SchemaState) error {
 	if err := EnsureSchemaTable(ctx, db); err != nil {
 		return err
 	}
@@ -112,7 +118,7 @@ func expectedObjects(sch *schema.Schema, stmts []string) ([]dbObject, error) {
 	return out, nil
 }
 
-func loadObjects(ctx context.Context, db DB) (map[string]string, error) {
+func loadObjects(ctx context.Context, db schemaDB) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT name, sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
@@ -137,10 +143,26 @@ func loadObjects(ctx context.Context, db DB) (map[string]string, error) {
 	return out, nil
 }
 
-// ApplySchema applies the schema additively: missing tables and indexes are
-// created, existing objects whose SQL differs are rejected (no destructive
-// changes), and _dk_schema is updated with the new hash.
+// ApplySchema creates missing tables and indexes and adds safe columns to
+// existing tables. Other definition changes are rejected without modifying
+// the database, and _dk_schema is updated with the new hash.
 func ApplySchema(ctx context.Context, db DB, sch *schema.Schema) (ApplyResult, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return ApplyResult{}, fmt.Errorf("migrate: begin schema transaction: %w", err)
+	}
+	result, err := applySchema(ctx, tx, sch)
+	if err != nil {
+		_ = tx.Rollback()
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, fmt.Errorf("migrate: commit schema transaction: %w", err)
+	}
+	return result, nil
+}
+
+func applySchema(ctx context.Context, db schemaDB, sch *schema.Schema) (ApplyResult, error) {
 	if sch == nil {
 		return ApplyResult{}, fmt.Errorf("migrate: nil schema")
 	}
@@ -166,6 +188,7 @@ func ApplySchema(ctx context.Context, db DB, sch *schema.Schema) (ApplyResult, e
 	}
 
 	result := ApplyResult{Created: []string{}}
+	additiveTables := make(map[string]*schema.Schema)
 	for _, o := range objs {
 		stored, ok := existing[o.name]
 		if !ok {
@@ -176,6 +199,41 @@ func ApplySchema(ctx context.Context, db DB, sch *schema.Schema) (ApplyResult, e
 			continue
 		}
 		if normalizeSQL(stored) != normalizeSQL(o.sql) {
+			if o.kind == "table" {
+				prior, added, err := addMissingColumns(ctx, db, sch, o.name, stored)
+				if err != nil {
+					return result, err
+				}
+				if added {
+					additiveTables[o.name] = prior
+					continue
+				}
+			}
+			if o.kind == "trigger" {
+				if prior, ok := additiveTables[triggerTableName(sch, o.name)]; ok {
+					priorObjects, err := buildObjects(prior)
+					if err != nil {
+						return result, err
+					}
+					matchedPrior := false
+					for _, priorObject := range priorObjects {
+						if priorObject.kind == "trigger" && priorObject.name == o.name &&
+							normalizeSQL(stored) == normalizeSQL(priorObject.sql) {
+							matchedPrior = true
+							break
+						}
+					}
+					if matchedPrior {
+						if _, err := db.ExecContext(ctx, "DROP TRIGGER "+schema.QuoteIdent(o.name)); err != nil {
+							return result, fmt.Errorf("migrate: replace trigger %q: %w", o.name, err)
+						}
+						if _, err := db.ExecContext(ctx, o.sql); err != nil {
+							return result, fmt.Errorf("migrate: create trigger %q: %w", o.name, err)
+						}
+						continue
+					}
+				}
+			}
 			return result, fmt.Errorf("migrate: %s %q exists with a different definition (drift or destructive change)", o.kind, o.name)
 		}
 	}
@@ -192,9 +250,127 @@ func ApplySchema(ctx context.Context, db DB, sch *schema.Schema) (ApplyResult, e
 	return result, nil
 }
 
+func buildObjects(sch *schema.Schema) ([]dbObject, error) {
+	stmts, err := schema.Build(sch)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: build schema: %w", err)
+	}
+	return expectedObjects(sch, stmts)
+}
+
+func triggerTableName(sch *schema.Schema, trigger string) string {
+	for _, table := range sch.Tables {
+		for _, name := range schema.RealtimeTriggerNames(table) {
+			if name == trigger {
+				return table.Name
+			}
+		}
+	}
+	return ""
+}
+
+func addMissingColumns(ctx context.Context, db schemaDB, sch *schema.Schema, tableName, storedSQL string) (*schema.Schema, bool, error) {
+	table, ok := sch.Table(tableName)
+	if !ok {
+		return nil, false, nil
+	}
+	rows, err := db.QueryContext(ctx, "PRAGMA table_info("+schema.QuoteIdent(tableName)+")")
+	if err != nil {
+		return nil, false, fmt.Errorf("migrate: inspect table %q: %w", tableName, err)
+	}
+	existingColumns := make(map[string]struct{})
+	var order []string
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return nil, false, fmt.Errorf("migrate: inspect table %q: %w", tableName, err)
+		}
+		existingColumns[name] = struct{}{}
+		order = append(order, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, false, fmt.Errorf("migrate: inspect table %q: %w", tableName, err)
+	}
+	rows.Close()
+	if len(existingColumns) == 0 {
+		return nil, false, nil
+	}
+	fields := make([]*schema.Field, 0, len(table.Fields))
+	for _, field := range table.Fields {
+		if _, ok := existingColumns[field.Name]; ok {
+			fields = append(fields, field)
+		}
+	}
+	known := map[string]struct{}{"id": {}, "created_at": {}, "updated_at": {}, "version": {}}
+	for _, field := range table.Fields {
+		known[field.Name] = struct{}{}
+	}
+	for _, column := range order {
+		if _, ok := known[column]; !ok {
+			return nil, false, nil
+		}
+	}
+	if len(fields) == len(table.Fields) {
+		return nil, false, nil
+	}
+	prior := projectSchema(sch, tableName, fields)
+	priorStmts, err := schema.Build(prior)
+	if err != nil {
+		return nil, false, fmt.Errorf("migrate: validate previous definition for %q: %w", tableName, err)
+	}
+	priorTableSQL := ""
+	for _, object := range priorStmts {
+		if strings.HasPrefix(object, "CREATE TABLE "+schema.QuoteIdent(tableName)+" ") {
+			priorTableSQL = object
+			break
+		}
+	}
+	if priorTableSQL == "" || normalizeSQL(storedSQL) != normalizeSQL(priorTableSQL) {
+		return nil, false, nil
+	}
+
+	for _, field := range table.Fields {
+		if _, ok := existingColumns[field.Name]; ok {
+			continue
+		}
+		if field.Unique || field.Ref != nil {
+			return nil, false, fmt.Errorf("migrate: cannot add field %q to %q: unique constraints and references are unsupported for additive columns", field.Name, tableName)
+		}
+		if field.Required && field.Default == nil {
+			return nil, false, fmt.Errorf("migrate: cannot add required field %q to %q without a default", field.Name, tableName)
+		}
+		definition, err := schema.ColumnDefinition(field)
+		if err != nil {
+			return nil, false, fmt.Errorf("migrate: add field %q to %q: %w", field.Name, tableName, err)
+		}
+		if _, err := db.ExecContext(ctx, "ALTER TABLE "+schema.QuoteIdent(tableName)+" ADD COLUMN "+definition); err != nil {
+			return nil, false, fmt.Errorf("migrate: add field %q to %q: %w", field.Name, tableName, err)
+		}
+	}
+	return prior, true, nil
+}
+
+func projectSchema(sch *schema.Schema, tableName string, fields []*schema.Field) *schema.Schema {
+	projected := &schema.Schema{Version: sch.Version, Project: sch.Project, Tables: make([]*schema.Table, 0, len(sch.Tables))}
+	for _, table := range sch.Tables {
+		if table.Name != tableName {
+			projected.Tables = append(projected.Tables, table)
+			continue
+		}
+		copy := *table
+		copy.Fields = fields
+		projected.Tables = append(projected.Tables, &copy)
+	}
+	return projected
+}
+
 // CheckDrift compares the database with the expected schema without modifying
 // it. It never creates or drops objects.
-func CheckDrift(ctx context.Context, db DB, sch *schema.Schema) (DriftReport, error) {
+func CheckDrift(ctx context.Context, db schemaDB, sch *schema.Schema) (DriftReport, error) {
 	report := DriftReport{}
 	if sch == nil {
 		return report, fmt.Errorf("migrate: nil schema")
@@ -264,5 +440,41 @@ func normalizeSQL(s string) string {
 	for strings.HasSuffix(s, ";") {
 		s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
 	}
-	return s
+	var out strings.Builder
+	var quote byte
+	pendingSpace := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			out.WriteByte(c)
+			if c == quote {
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+					out.WriteByte(s[i])
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		if c == '\'' || c == '"' || c == '`' {
+			if pendingSpace && out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			pendingSpace = false
+			quote = c
+			out.WriteByte(c)
+			continue
+		}
+		if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+			pendingSpace = true
+			continue
+		}
+		if pendingSpace && out.Len() > 0 && c != ',' && c != ')' {
+			out.WriteByte(' ')
+		}
+		pendingSpace = false
+		out.WriteByte(c)
+	}
+	return strings.TrimSpace(out.String())
 }

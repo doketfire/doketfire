@@ -65,6 +65,15 @@ func New(db store.DB, sch *schema.Schema, opts Options) (*Service, error) {
 	return &Service{db: db, schema: sch, opts: opts, cursors: codec}, nil
 }
 
+// WithSchema creates a service for a new immutable schema while preserving
+// this service's database, limits and cursor signing key.
+func (s *Service) WithSchema(sch *schema.Schema) (*Service, error) {
+	if s == nil {
+		return nil, fmt.Errorf("query: nil service")
+	}
+	return New(s.db, sch, s.opts)
+}
+
 func normalizeOptions(opts Options) (Options, error) {
 	if opts.DefaultLimit <= 0 {
 		opts.DefaultLimit = DefaultLimit

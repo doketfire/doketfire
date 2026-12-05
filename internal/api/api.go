@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -62,6 +63,7 @@ type Authenticator interface {
 // Deps are the services required by the API.
 type Deps struct {
 	Schema      *schema.Schema
+	SchemaPath  string
 	Query       *query.Service
 	Auth        Authenticator
 	AuthService *auth.Service
@@ -80,6 +82,10 @@ type Deps struct {
 // Server is the v1 HTTP API.
 type Server struct {
 	schema          *schema.Schema
+	schemaPath      string
+	schemaGate      sync.RWMutex
+	schemaDiverged  atomic.Bool
+	liveSchema      atomic.Pointer[apiSchemaSnapshot]
 	query           *query.Service
 	auth            Authenticator
 	authService     *auth.Service
@@ -97,6 +103,11 @@ type Server struct {
 	originsMu       sync.RWMutex
 	origins         map[string]struct{}
 	allowAllOrigins bool
+}
+
+type apiSchemaSnapshot struct {
+	schema *schema.Schema
+	policy *policy.Engine
 }
 
 // New builds the router and middleware chain. Middleware order is recover,
@@ -134,6 +145,7 @@ func New(deps Deps) (http.Handler, error) {
 
 	s := &Server{
 		schema:      deps.Schema,
+		schemaPath:  deps.SchemaPath,
 		query:       deps.Query,
 		auth:        deps.Auth,
 		authService: deps.AuthService,
@@ -152,6 +164,7 @@ func New(deps Deps) (http.Handler, error) {
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
+	s.liveSchema.Store(&apiSchemaSnapshot{schema: s.schema, policy: s.policy})
 	if cfg.Metrics {
 		s.metrics = newHTTPMetrics()
 	}
@@ -238,6 +251,7 @@ func New(deps Deps) (http.Handler, error) {
 		// and the request clones created by auth/request-ID middleware.
 		root = s.metrics.middleware(mux)
 	}
+	root = s.schemaGuard(root)
 	return chain(root,
 		s.recoverer,
 		s.requestID,
@@ -247,6 +261,33 @@ func New(deps Deps) (http.Handler, error) {
 		s.rateLimit,
 		s.authenticate,
 	), nil
+}
+
+func (s *Server) schemaGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if s.schemaDiverged.Load() && path != "/api/health" && path != "/api/ready" {
+			s.writeError(w, r, apperr.E("api.schema", apperr.CodeUnavailable,
+				"schema persistence could not be rolled back; restart the server to recover from doketfire.yaml", nil))
+			return
+		}
+		if isSchemaMutation(r) || (r.Method == http.MethodGet && path == "/api/realtime") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.schemaGate.RLock()
+		defer s.schemaGate.RUnlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isSchemaMutation(r *http.Request) bool {
+	const prefix = "/api/admin/collections/"
+	if r.Method != http.MethodPatch || !strings.HasPrefix(r.URL.Path, prefix) {
+		return false
+	}
+	name := strings.TrimPrefix(r.URL.Path, prefix)
+	return name != "" && !strings.Contains(name, "/")
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -260,6 +301,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if s.schemaDiverged.Load() {
+		s.writeError(w, r, apperr.E("api.ready", apperr.CodeUnavailable,
+			"schema persistence could not be rolled back; restart the server to recover", nil))
+		return
+	}
 	if s.db == nil {
 		s.writeError(w, r, apperr.E("api.ready", apperr.CodeUnavailable, "database is not configured", nil))
 		return

@@ -158,6 +158,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 	}
 	apiHandler, err := api.New(api.Deps{
 		Schema:      sch,
+		SchemaPath:  cfg.SchemaPath,
 		Query:       querySvc,
 		Auth:        authSvc,
 		AuthService: authSvc,

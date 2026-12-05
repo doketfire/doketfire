@@ -191,6 +191,45 @@ func TestApplySchemaIsAdditive(t *testing.T) {
 	}
 }
 
+func TestApplySchemaRollsBackUnsupportedColumnExpansion(t *testing.T) {
+	t.Parallel()
+	db := openDB(t)
+	ctx := context.Background()
+	first := tinySchema("alpha")
+	if _, err := ApplySchema(ctx, db, first); err != nil {
+		t.Fatalf("first ApplySchema: %v", err)
+	}
+	next := tinySchema("alpha")
+	next.Tables[0].Fields = append(next.Tables[0].Fields,
+		&schema.Field{Name: "new_value", Type: schema.TypeText},
+		&schema.Field{Name: "unique_value", Type: schema.TypeText, Unique: true},
+	)
+	if _, err := ApplySchema(ctx, db, next); err == nil {
+		t.Fatal("ApplySchema accepted an unsupported unique additive column")
+	}
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info("alpha")`)
+	if err != nil {
+		t.Fatalf("inspect alpha: %v", err)
+	}
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			t.Fatal(err)
+		}
+		columns = append(columns, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 5 || columns[len(columns)-1] != "value" {
+		t.Fatalf("failed expansion left columns behind: %v", columns)
+	}
+}
+
 func TestSchemaHelpersRejectNil(t *testing.T) {
 	t.Parallel()
 	db := openDB(t)

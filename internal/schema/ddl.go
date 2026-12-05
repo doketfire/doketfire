@@ -139,6 +139,9 @@ func columnSQL(f *Field) (string, error) {
 	return strings.Join(parts, " "), nil
 }
 
+// ColumnDefinition returns the SQLite definition for a field column.
+func ColumnDefinition(f *Field) (string, error) { return columnSQL(f) }
+
 func rangeCheckSQL(qName string, f *Field) string {
 	if f.Min == nil && f.Max == nil {
 		return ""

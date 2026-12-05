@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,12 +39,13 @@ tables:
 `
 
 type testEnv struct {
-	handler http.Handler
-	db      *sql.DB
-	schema  *schema.Schema
-	query   *query.Service
-	auth    *auth.Service
-	admin   *admin.Service
+	handler    http.Handler
+	db         *sql.DB
+	schema     *schema.Schema
+	query      *query.Service
+	auth       *auth.Service
+	admin      *admin.Service
+	schemaPath string
 }
 
 func newTestEnv(t *testing.T, deps Deps) *testEnv {
@@ -58,6 +60,10 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	schemaPath := filepath.Join(t.TempDir(), "doketfire.yaml")
+	if err := os.WriteFile(schemaPath, []byte(apiSchemaYAML), 0o600); err != nil {
+		t.Fatalf("write schema: %v", err)
+	}
 	if _, err := migrate.Apply(ctx, db, migrate.SystemMigrations()); err != nil {
 		t.Fatalf("Apply system migrations: %v", err)
 	}
@@ -77,6 +83,7 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 	}
 
 	deps.Schema = sch
+	deps.SchemaPath = schemaPath
 	deps.Query = q
 	if deps.DB == nil {
 		deps.DB = db
@@ -91,7 +98,7 @@ func newTestEnv(t *testing.T, deps Deps) *testEnv {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return &testEnv{handler: h, db: db, schema: sch, query: q, auth: authSvc}
+	return &testEnv{handler: h, db: db, schema: sch, query: q, auth: authSvc, schemaPath: schemaPath}
 }
 
 // useAuth rebuilds the handler with real token authentication enabled.
@@ -103,6 +110,7 @@ func (e *testEnv) useAuth(t *testing.T) {
 	}
 	h, err := New(Deps{
 		Schema:      e.schema,
+		SchemaPath:  e.schemaPath,
 		Query:       e.query,
 		Auth:        e.auth,
 		AuthService: e.auth,

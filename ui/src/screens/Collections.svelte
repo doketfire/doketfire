@@ -59,8 +59,21 @@
   let accessDraft = $state({})
   let indexDraft = $state([])
   let cascadeDraft = $state([])
+  let newFieldName = $state('')
+  let newFieldType = $state('text')
+  let newFieldRequired = $state(false)
+  let newFieldDefault = $state('')
+  let newFieldEnum = $state('')
+  let savingField = $state(false)
+  let schemaSaved = $state(false)
 
   let pendingOpen = ''
+
+  $effect(() => {
+    if (schemaSaved && selected) {
+      void loadSelected({ resetTab: false })
+    }
+  })
 
   const formFields = $derived(
     (detail?.fields || [])
@@ -140,6 +153,12 @@
   }
 
   function resetDrafts() {
+    newFieldName = ''
+    newFieldType = 'text'
+    newFieldRequired = false
+    newFieldDefault = ''
+    newFieldEnum = ''
+    schemaSaved = false
     fieldDraft = (detail?.fields || []).filter((f) => !SYSTEM_FIELDS.has(f.name)).map((f) => ({ ...f }))
     indexDraft = (detail?.indexes || []).map((i) => ({ ...i }))
     cascadeDraft = (detail?.cascade || []).map((c) => ({ ...c }))
@@ -153,6 +172,58 @@
       else access[op] = { mode: 'custom', expr }
     }
     accessDraft = access
+  }
+
+  async function addField() {
+    const name = newFieldName.trim()
+    if (!name) {
+      notify('Escribe un nombre para el campo.', 'error')
+      return
+    }
+    const field = { name, type: newFieldType, required: newFieldRequired }
+    if (newFieldType === 'enum') {
+      field.enum = newFieldEnum.split(',').map((value) => value.trim()).filter(Boolean)
+      if (!field.enum.length) {
+        notify('Añade al menos una opción para el campo enum.', 'error')
+        return
+      }
+    }
+    if (newFieldDefault !== '') {
+      try {
+        if (['integer', 'timestamp'].includes(newFieldType)) {
+          field.default = Number(newFieldDefault)
+          if (!Number.isSafeInteger(field.default)) throw new Error()
+        } else if (newFieldType === 'real') {
+          field.default = Number(newFieldDefault)
+          if (!Number.isFinite(field.default)) throw new Error()
+        } else if (newFieldType === 'boolean') {
+          if (!['true', 'false'].includes(newFieldDefault)) throw new Error()
+          field.default = newFieldDefault === 'true'
+        } else {
+          field.default = newFieldDefault
+        }
+      } catch {
+        notify('El valor predeterminado no coincide con el tipo del campo.', 'error')
+        return
+      }
+    }
+    savingField = true
+    try {
+      await api(`/api/admin/collections/${encodeURIComponent(selected)}`, {
+        method: 'PATCH',
+        body: { fields: [field] },
+      })
+      schemaSaved = true
+      newFieldName = ''
+      newFieldRequired = false
+      newFieldDefault = ''
+      newFieldEnum = ''
+      notify('Campo guardado y aplicado inmediatamente.', 'success')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      savingField = false
+    }
   }
 
   async function loadRecords() {
@@ -364,9 +435,9 @@
   <div class="callout callout-info">
     <span aria-hidden="true">ℹ</span>
     <span>
-      El esquema es declarativo: las colecciones, campos, índices y reglas se definen en
-      <code>doketfire.yaml</code>. Desde el panel puedes consultar el esquema y gestionar documentos.
-      Para cambiar la estructura, edita el archivo y reinicia el servidor.
+      El esquema se conserva en <code>doketfire.yaml</code>. Puedes añadir campos desde la pestaña
+      Campos; los cambios se guardan en YAML y se aplican inmediatamente. Para eliminar, renombrar
+      o cambiar campos existentes, edita el archivo manualmente.
     </span>
   </div>
 
@@ -531,7 +602,10 @@
 
           {:else if tab === 'fields'}
             <div class="stack">
-              <p class="muted tiny">Los campos se definen en <code>doketfire.yaml</code>. Esta vista es de solo lectura.</p>
+              <p class="muted tiny">Los nuevos campos se guardan en <code>doketfire.yaml</code> y se aplican inmediatamente. No se admiten eliminaciones, renombrados ni cambios de tipo.</p>
+              {#if schemaSaved}
+                <div class="callout callout-info">Esquema guardado y campo activo.</div>
+              {/if}
               {#if fieldDraft.length}
                 <div class="table-wrap">
                   <table>
@@ -557,6 +631,61 @@
                 </div>
               {:else}
                 <p class="muted tiny">Esta colección no tiene campos personalizados.</p>
+              {/if}
+              {#if detail.type !== 'auth'}
+                <form class="card stack" style="padding: 14px;" onsubmit={(event) => { event.preventDefault(); addField() }}>
+                  <h3>Añadir campo</h3>
+                  <div class="row">
+                    <label class="stack tiny" style="flex: 1; min-width: 150px;">
+                      Nombre
+                      <input class="input" bind:value={newFieldName} placeholder="nuevo_campo" required />
+                    </label>
+                    <label class="stack tiny" style="flex: 1; min-width: 150px;">
+                      Tipo
+                      <select
+                        class="input"
+                        bind:value={newFieldType}
+                        onchange={(event) => {
+                          if (event.currentTarget.value === 'blob') newFieldRequired = false
+                        }}
+                      >
+                        {#each ['text', 'integer', 'real', 'boolean', 'timestamp', 'uuid', 'json', 'enum', 'blob'] as type}
+                          <option value={type}>{type}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  </div>
+                  {#if newFieldType === 'enum'}
+                    <label class="stack tiny">
+                      Opciones (separadas por comas)
+                      <input class="input" bind:value={newFieldEnum} placeholder="borrador, publicado, archivado" />
+                    </label>
+                  {/if}
+                  {#if newFieldType !== 'blob'}
+                    <label class="stack tiny">
+                      Valor predeterminado {#if newFieldRequired}<span class="required-mark">*</span>{/if}
+                      <input
+                        class="input"
+                        bind:value={newFieldDefault}
+                        type={['integer', 'real', 'timestamp'].includes(newFieldType) ? 'number' : 'text'}
+                        step={newFieldType === 'real' ? 'any' : undefined}
+                        placeholder={newFieldType === 'boolean' ? 'true o false' : 'Opcional'}
+                      />
+                    </label>
+                  {/if}
+                  <label class="row tiny">
+                    <input type="checkbox" bind:checked={newFieldRequired} disabled={newFieldType === 'blob'} />
+                    Obligatorio (requiere un valor predeterminado válido para los registros existentes)
+                  </label>
+                  {#if newFieldType === 'blob'}
+                    <p class="muted tiny">Los campos blob nuevos son opcionales; SQLite no admite valores predeterminados blob.</p>
+                  {/if}
+                  <div>
+                    <button class="btn btn-primary" type="submit" disabled={savingField}>
+                      {savingField ? 'Guardando…' : 'Guardar campo'}
+                    </button>
+                  </div>
+                </form>
               {/if}
             </div>
 

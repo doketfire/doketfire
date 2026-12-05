@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/doketfire/doketfire/internal/schema"
 	"github.com/doketfire/doketfire/internal/store"
@@ -21,6 +22,7 @@ type Outbox interface {
 // decodes payloads using the current schema IR.
 type Store struct {
 	db     store.DB
+	mu     sync.RWMutex
 	schema *schema.Schema
 }
 
@@ -34,6 +36,13 @@ func NewStore(db store.DB, sch *schema.Schema) (*Store, error) {
 		return nil, fmt.Errorf("realtime: nil schema")
 	}
 	return &Store{db: db, schema: sch}, nil
+}
+
+// SetSchema switches payload decoding to a new immutable schema snapshot.
+func (s *Store) SetSchema(sch *schema.Schema) {
+	s.mu.Lock()
+	s.schema = sch
+	s.mu.Unlock()
 }
 
 // ChangesAfter returns up to limit committed changes with seq greater than the
@@ -53,6 +62,8 @@ func (s *Store) ChangesAfter(ctx context.Context, seq int64, limit int) ([]Event
 	}
 	defer rows.Close()
 
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	events := make([]Event, 0, limit)
 	for rows.Next() {
 		var ev Event
