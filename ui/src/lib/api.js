@@ -148,7 +148,7 @@ async function doRefresh() {
 }
 
 /** Renovación compartida: varias peticiones 401 comparten la misma llamada. */
-export function refreshSession() {
+function refreshSession() {
   if (!refreshPromise) {
     refreshPromise = doRefresh().finally(() => {
       refreshPromise = null

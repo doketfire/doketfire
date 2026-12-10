@@ -392,9 +392,14 @@ func realtimeConfig(cfg config.Config) realtime.Config {
 	}
 }
 
-// ensureSecret reads the signing key from the config/env or creates a local
+// EnsureSecret reads the signing key from the config/env or creates a local
 // 32-byte key in the data directory. A generated key is persisted so tokens
-// survive restarts; it is never logged.
+// survive restarts; it is never logged. Exported so one-off commands (the
+// superuser bootstrap) resolve the secret exactly like the server does.
+func EnsureSecret(cfg config.Config) (string, error) {
+	return ensureSecret(cfg)
+}
+
 func ensureSecret(cfg config.Config) (string, error) {
 	if s := strings.TrimSpace(cfg.Auth.JWTSecret); s != "" {
 		return s, nil

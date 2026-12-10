@@ -40,6 +40,9 @@ func TestDSN(t *testing.T) {
 		"busy_timeout(1500)",
 		"foreign_keys(1)",
 		"synchronous(FULL)",
+		"cache_size(-32000)",
+		"temp_store(MEMORY)",
+		"mmap_size(268435456)",
 	}
 	if pragmas := values["_pragma"]; !slices.Equal(pragmas, wantPragmas) {
 		t.Errorf("_pragma = %q, want %q", pragmas, wantPragmas)
@@ -98,6 +101,22 @@ func TestOpenAppliesPragmas(t *testing.T) {
 
 	if got := db.Stats().MaxOpenConnections; got != 3 {
 		t.Errorf("MaxOpenConnections = %d, want 3", got)
+	}
+
+	var cacheSize int
+	if err := db.QueryRowContext(ctx, "PRAGMA cache_size").Scan(&cacheSize); err != nil {
+		t.Fatalf("PRAGMA cache_size: %v", err)
+	}
+	if cacheSize != -32000 {
+		t.Errorf("cache_size = %d, want -32000", cacheSize)
+	}
+
+	var tempStore int
+	if err := db.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&tempStore); err != nil {
+		t.Fatalf("PRAGMA temp_store: %v", err)
+	}
+	if tempStore != 2 {
+		t.Errorf("temp_store = %d, want 2 (MEMORY)", tempStore)
 	}
 }
 

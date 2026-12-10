@@ -151,8 +151,8 @@ func (s *Server) applyOrigins(origins []string) {
 }
 
 // authenticate inserts a Principal in the request context. With no
-// Authenticator configured requests stay anonymous; policy enforcement is
-// added in DK-060..DK-064.
+// Authenticator configured requests stay anonymous; the policy engine then
+// authorizes each route and collection access rule.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.auth == nil || isPublicRequest(r) {

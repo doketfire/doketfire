@@ -138,6 +138,15 @@ docker run -d --name doketfire -p 8090:8090 \
 
 If you want to add fields from the admin panel, mount the schema file as writable.
 
+## Production checklist
+
+- **Signing secret:** set `DOKET_AUTH_JWT_SECRET` (32+ bytes) or keep the data volume persistent — the server stores a generated `jwt.secret` (0600) next to the database and reuses it on every start. Never commit it.
+- **TLS:** terminate HTTPS with `server.tls.mode: acme` (domain required) or `manual` (cert/key paths), or put the server behind a trusted reverse proxy.
+- **Backups:** schedule `doketfire backup` (daily) and test `restore` periodically; the consistent snapshot includes the database and stored files.
+- **Health:** probe `/api/ready` (liveness of DB + schema) and `/api/health` from your orchestrator; `/metrics` exposes Prometheus counters. The Docker image already wires `HEALTHCHECK` to those endpoints.
+- **Single instance:** SQLite means one server process per database file. Do not run replicas against the same file.
+- **Upgrades:** run `doketfire check` after changing the schema, and `doketfire doctor` when something looks off. Additive schema changes apply live; destructive ones are rejected.
+
 ## Commands
 
 ```text

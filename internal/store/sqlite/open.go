@@ -96,6 +96,11 @@ func dsn(opts Options) string {
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", opts.BusyTimeout.Milliseconds()))
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", fmt.Sprintf("synchronous(%s)", opts.Synchronous))
+	// Production tuning: 32 MiB page cache, in-memory temp tables and a
+	// 256 MiB memory-mapped window (ignored harmlessly where unsupported).
+	q.Add("_pragma", "cache_size(-32000)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", "mmap_size(268435456)")
 	q.Set("_txlock", "immediate")
 	return "file:" + filepath.ToSlash(opts.Path) + "?" + q.Encode()
 }

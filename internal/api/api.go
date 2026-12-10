@@ -7,7 +7,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +97,7 @@ type Server struct {
 	files           *files.Service
 	db              *sql.DB
 	openapi         []byte
+	openapiETag     string
 	cfg             Config
 	logger          *slog.Logger
 	logs            *logBuffer
@@ -155,6 +158,7 @@ func New(deps Deps) (http.Handler, error) {
 		files:       deps.Files,
 		db:          deps.DB,
 		openapi:     doc,
+		openapiETag: openAPIETag(doc),
 		cfg:         cfg,
 		logger:      deps.Logger,
 		origins:     make(map[string]struct{}, len(cfg.AllowedOrigins)),
@@ -257,6 +261,7 @@ func New(deps Deps) (http.Handler, error) {
 		s.requestID,
 		s.securityHeaders,
 		s.cors,
+		s.gzipResponse,
 		s.requestLogger,
 		s.rateLimit,
 		s.authenticate,
@@ -362,8 +367,19 @@ func (s *Server) handleCollections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"collections": collections})
 }
 
-func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
+func openAPIETag(doc []byte) string {
+	sum := sha256.Sum256(doc)
+	return "\"" + hex.EncodeToString(sum[:16]) + "\""
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("ETag", s.openapiETag)
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	if r.Header.Get("If-None-Match") == s.openapiETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(s.openapi)
 }

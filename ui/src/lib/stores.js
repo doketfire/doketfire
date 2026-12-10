@@ -23,6 +23,3 @@ export const sessionState = writable({ loading: true, authenticated: false, emai
 
 /** Colección que otra pantalla (p. ej. Resumen) pide abrir. Se consume al usarse. */
 export const openCollection = writable('')
-
-/** Señal para abrir el diálogo de nueva colección desde otra pantalla. */
-export const createCollectionRequest = writable(0)

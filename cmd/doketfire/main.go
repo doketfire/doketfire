@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -247,11 +246,9 @@ func superuserCommand(args []string) error {
 	if _, err := migrate.ApplySchema(ctx, db, sch); err != nil {
 		return fmt.Errorf("apply schema: %w", err)
 	}
-	secret := envOr("DOKET_AUTH_JWT_SECRET", "bootstrap-only-secret-0123456789abcdef")
-	if data, err := os.ReadFile(filepath.Join(filepath.Dir(cfg.Database.Path), "jwt.secret")); err == nil {
-		if s := strings.TrimSpace(string(data)); len(s) >= 32 {
-			secret = s
-		}
+	secret, err := app.EnsureSecret(cfg)
+	if err != nil {
+		return fmt.Errorf("bootstrap secret: %w", err)
 	}
 	svc, err := auth.New(db, auth.Config{
 		Secret:   []byte(secret),

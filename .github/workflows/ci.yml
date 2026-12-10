@@ -31,6 +31,9 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build
+      - name: Test admin UI
+        working-directory: ui
+        run: bun test src
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"

@@ -223,6 +223,7 @@ func (s *Server) handleAdminCollectionMutation(w http.ResponseWriter, r *http.Re
 	s.query = nextQuery
 	s.policy = nextPolicy
 	s.openapi = openAPI
+	s.openapiETag = openAPIETag(openAPI)
 	s.admin.SetSchemaRuntime(updatedSchema, nextQuery, nextPolicy)
 	s.liveSchema.Store(&apiSchemaSnapshot{schema: updatedSchema, policy: nextPolicy})
 	writeJSON(w, http.StatusOK, map[string]any{
