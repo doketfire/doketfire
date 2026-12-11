@@ -93,6 +93,7 @@
           id="auth-email"
           class="input"
           type="email"
+          inputmode="email"
           autocomplete="username"
           placeholder="admin@ejemplo.com"
           bind:value={email}

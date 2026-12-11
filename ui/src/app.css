@@ -120,6 +120,8 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  /* Wide tables scroll inside their own wrappers, never the page. */
+  overflow-x: hidden;
 }
 
 h1, h2, h3, h4, p { margin: 0; }
@@ -302,7 +304,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .btn-danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
 .btn-sm { min-height: 29px; padding: 4px 9px; font-size: 12px; }
-.btn-xs { min-height: 25px; padding: 2px 7px; font-size: 11px; }
+.btn-xs { min-height: 28px; padding: 2px 7px; font-size: 11px; }
 .btn-block { width: 100%; }
 .btn-icon { width: 32px; min-height: 32px; padding: 0; }
 .icon-button {
@@ -390,7 +392,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 /* ---------- tablas ---------- */
 
-.table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.table-wrap { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.table-wrap thead th { position: sticky; top: 0; z-index: 1; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 th {
   text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
@@ -526,7 +529,7 @@ dialog::backdrop { background: rgba(9, 12, 18, 0.55); backdrop-filter: blur(2px)
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 15px 18px; border-bottom: 1px solid var(--border);
 }
-.dialog-body { padding: 18px; overflow-y: auto; }
+.dialog-body { padding: 18px; overflow-y: auto; overflow-x: hidden; }
 .dialog-foot {
   display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
   padding: 13px 18px; border-top: 1px solid var(--border); background: var(--bg-subtle);
@@ -632,6 +635,16 @@ dialog::backdrop { background: rgba(9, 12, 18, 0.55); backdrop-filter: blur(2px)
   .user-chip { max-width: 110px; }
   .event-row { grid-template-columns: 54px 70px minmax(0, 1fr); }
   .event-row > :nth-child(4), .event-row > :nth-child(5) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Loading spinners must keep moving to stay informative. */
+  .spinner { animation-duration: 1.2s !important; }
 }
 
 @media (max-width: 480px) {
