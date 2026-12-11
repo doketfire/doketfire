@@ -36,10 +36,6 @@ type Tokens struct {
 	ExpiresIn    int64  `json:"expires_in"`
 }
 
-func (s *Service) signAccessToken(user User, scopes []string) (string, int64, error) {
-	return s.signAccessTokenWithClaims(user, scopes, nil)
-}
-
 // signAccessTokenWithClaims additionally embeds caller-supplied claims (from a
 // custom token exchange) so policy rules can read them as request.auth.claims.
 func (s *Service) signAccessTokenWithClaims(user User, scopes []string, extra map[string]any) (string, int64, error) {
