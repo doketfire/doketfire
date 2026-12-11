@@ -12,6 +12,7 @@
   import Users from './screens/Users.svelte'
   import Files from './screens/Files.svelte'
   import Realtime from './screens/Realtime.svelte'
+  import SqlConsole from './screens/SqlConsole.svelte'
   import SettingsHub from './screens/SettingsHub.svelte'
 
   const sections = [
@@ -20,6 +21,7 @@
     { id: 'users', label: 'Usuarios', icon: 'users' },
     { id: 'files', label: 'Archivos', icon: 'folder' },
     { id: 'realtime', label: 'Tiempo real', icon: 'activity' },
+    { id: 'sql', label: 'Consola SQL', icon: 'code' },
     { id: 'settings', label: 'Ajustes', icon: 'settings' },
   ]
 
@@ -255,6 +257,7 @@
           {:else if active === 'users'}<Users />
           {:else if active === 'files'}<Files />
           {:else if active === 'realtime'}<Realtime />
+          {:else if active === 'sql'}<SqlConsole />
           {:else if active === 'settings'}<SettingsHub />
           {/if}
         </div>
