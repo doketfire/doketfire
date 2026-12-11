@@ -25,6 +25,11 @@ func augmentOpenAPI(doc []byte) []byte {
 			paths[path] = ops
 		}
 	}
+	for path, ops := range upsertOpenAPIPaths() {
+		if _, exists := paths[path]; !exists {
+			paths[path] = ops
+		}
+	}
 	for path, ops := range realtimeOpenAPIPaths() {
 		if _, exists := paths[path]; !exists {
 			paths[path] = ops
@@ -108,6 +113,38 @@ func aggregateOpenAPIPaths() map[string]any {
 		},
 		"/api/collections/{name}/records/aggregate": map[string]any{
 			"get": securedOperation("aggregateRecords", "Aggregate visible records", []string{"records"}, ok, secured),
+		},
+	}
+}
+
+func upsertOpenAPIPaths() map[string]any {
+	responses := map[string]any{
+		"200": map[string]any{"description": "Updated"},
+		"201": map[string]any{"description": "Created"},
+	}
+	secured := []map[string]any{{"bearerAuth": []any{}}, {"apiKeyAuth": []any{}}}
+	op := securedOperation("upsertRecord", "Create or update a record by id", []string{"records"}, responses, secured)
+	op["parameters"] = []any{
+		map[string]any{
+			"name": "name", "in": "path", "required": true,
+			"schema": map[string]any{"type": "string"},
+		},
+	}
+	op["requestBody"] = map[string]any{
+		"required": true,
+		"content": map[string]any{
+			"application/json": map[string]any{
+				"schema": map[string]any{
+					"type":                 "object",
+					"additionalProperties": true,
+					"description":          "Record data; a non-empty id selects the record to update or create.",
+				},
+			},
+		},
+	}
+	return map[string]any{
+		"/api/collections/{name}/records/upsert": map[string]any{
+			"post": op,
 		},
 	}
 }

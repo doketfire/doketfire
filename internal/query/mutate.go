@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,32 @@ type UpdateRequest struct {
 	Version    *int64
 	// Authorize is called inside the transaction before commit.
 	Authorize WriteAuthorizer
+}
+
+// UpsertRequest holds the data for an insert-or-update. If ID (or a non-empty
+// string "id" in Data) identifies an existing record it is updated; otherwise
+// a new record is created with that id. Without any id a new record is created
+// with a generated id. A non-nil Version (or a "version" in Data when Version
+// is nil) is checked against the stored version on the update path only.
+type UpsertRequest struct {
+	Collection string
+	Data       map[string]any
+	// ID optionally identifies the record. A non-empty Data["id"] is used
+	// when ID is empty; supplying two different ids is a validation error.
+	ID string
+	// Version optionally enables optimistic concurrency on the update path.
+	Version *int64
+	// CreateAuthorize is called inside the transaction on the create path.
+	CreateAuthorize WriteAuthorizer
+	// UpdateAuthorize is called inside the transaction on the update path.
+	UpdateAuthorize WriteAuthorizer
+}
+
+// UpsertResult describes the outcome of an Upsert. Created reports whether a
+// new record was inserted (false means an existing record was updated).
+type UpsertResult struct {
+	Record  map[string]any
+	Created bool
 }
 
 // DeleteRequest identifies one record to delete. A non-nil Version is checked
@@ -103,6 +130,21 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (map[string]any
 		out, err = s.update(ctx, tx, req)
 		return err
 	})
+	return out, err
+}
+
+// Upsert creates or updates one record atomically inside a single write
+// transaction. See UpsertRequest for id and version resolution.
+func (s *Service) Upsert(ctx context.Context, req UpsertRequest) (UpsertResult, error) {
+	var out UpsertResult
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		out, err = s.upsert(ctx, tx, req)
+		return err
+	})
+	if err != nil {
+		return UpsertResult{}, err
+	}
 	return out, err
 }
 
@@ -183,6 +225,12 @@ func (s *Service) write(ctx context.Context, fn func(context.Context, *sql.Tx) e
 }
 
 func (s *Service) create(ctx context.Context, exec sqlExecutor, req CreateRequest) (map[string]any, error) {
+	return s.createInternal(ctx, exec, req, "")
+}
+
+// createInternal inserts one record. A non-empty forcedID is used as the
+// record id (upsert create path); otherwise a ULID is generated.
+func (s *Service) createInternal(ctx context.Context, exec sqlExecutor, req CreateRequest, forcedID string) (map[string]any, error) {
 	t, ok := s.schema.Table(req.Collection)
 	if !ok {
 		return nil, apperr.E("query.create", apperr.CodeNotFound, "collection not found", nil)
@@ -193,7 +241,10 @@ func (s *Service) create(ctx context.Context, exec sqlExecutor, req CreateReques
 	}
 
 	now := time.Now().UTC().UnixMilli()
-	id := ulid.Make().String()
+	id := forcedID
+	if id == "" {
+		id = ulid.Make().String()
+	}
 	allCols := append([]string{"id", "created_at", "updated_at", "version"}, cols...)
 	allArgs := append([]any{id, now, now, int64(1)}, args...)
 
@@ -267,6 +318,135 @@ func (s *Service) update(ctx context.Context, exec sqlExecutor, req UpdateReques
 		}
 	}
 	return rec, nil
+}
+
+// upsert resolves the target id and version, checks existence inside the
+// caller's transaction, then delegates to the create or update path so
+// validation, authorizer invocation and error conventions stay shared.
+func (s *Service) upsert(ctx context.Context, exec sqlExecutor, req UpsertRequest) (UpsertResult, error) {
+	t, ok := s.schema.Table(req.Collection)
+	if !ok {
+		return UpsertResult{}, apperr.E("query.upsert", apperr.CodeNotFound, "collection not found", nil)
+	}
+
+	// Work on a copy so stripping "id"/"version" never mutates the caller's map.
+	payload := make(map[string]any, len(req.Data))
+	for name, value := range req.Data {
+		payload[name] = value
+	}
+
+	id := strings.TrimSpace(req.ID)
+	if raw, present := payload["id"]; present {
+		delete(payload, "id")
+		if raw != nil {
+			idStr, isString := raw.(string)
+			if !isString {
+				return UpsertResult{}, apperr.E("query.upsert", apperr.CodeValidation, "id must be a string", nil).
+					WithDetail("field", "id")
+			}
+			if trimmed := strings.TrimSpace(idStr); trimmed != "" {
+				if id != "" && id != trimmed {
+					return UpsertResult{}, apperr.E("query.upsert", apperr.CodeValidation, "conflicting id values", nil).
+						WithDetail("field", "id")
+				}
+				id = trimmed
+			}
+		}
+	}
+
+	// An explicit Version wins over Data["version"]; the latter is validated
+	// whenever present and used when no explicit version was supplied.
+	version := req.Version
+	if raw, present := payload["version"]; present {
+		delete(payload, "version")
+		parsed, err := upsertVersionFromValue(raw)
+		if err != nil {
+			return UpsertResult{}, err
+		}
+		if version == nil {
+			version = parsed
+		}
+	}
+
+	if id != "" {
+		exists, err := s.recordExists(ctx, exec, t, id)
+		if err != nil {
+			return UpsertResult{}, err
+		}
+		if exists {
+			rec, err := s.update(ctx, exec, UpdateRequest{
+				Collection: req.Collection, ID: id, Data: payload, Version: version, Authorize: req.UpdateAuthorize,
+			})
+			if err != nil {
+				return UpsertResult{}, err
+			}
+			return UpsertResult{Record: rec, Created: false}, nil
+		}
+		rec, err := s.createInternal(ctx, exec, CreateRequest{
+			Collection: req.Collection, Data: payload, Authorize: req.CreateAuthorize,
+		}, id)
+		if err != nil {
+			return UpsertResult{}, err
+		}
+		return UpsertResult{Record: rec, Created: true}, nil
+	}
+
+	rec, err := s.createInternal(ctx, exec, CreateRequest{
+		Collection: req.Collection, Data: payload, Authorize: req.CreateAuthorize,
+	}, "")
+	if err != nil {
+		return UpsertResult{}, err
+	}
+	return UpsertResult{Record: rec, Created: true}, nil
+}
+
+func (s *Service) recordExists(ctx context.Context, exec sqlExecutor, t *schema.Table, id string) (bool, error) {
+	var one int
+	err := exec.QueryRowContext(ctx,
+		"SELECT 1 FROM "+schema.QuoteIdent(t.Name)+" WHERE "+schema.QuoteIdent("id")+" = ?", id,
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, writeError("query.upsert", err)
+	}
+	return true, nil
+}
+
+// upsertVersionFromValue parses a caller-supplied version the same way the
+// HTTP PATCH handler does (see versionFromValue in internal/api).
+func upsertVersionFromValue(v any) (*int64, error) {
+	var n int64
+	switch x := v.(type) {
+	case json.Number:
+		parsed, err := x.Int64()
+		if err != nil {
+			return nil, apperr.E("query.upsert", apperr.CodeValidation, "invalid version", err).WithDetail("field", "version")
+		}
+		n = parsed
+	case int64:
+		n = x
+	case int:
+		n = int64(x)
+	case float64:
+		if x != float64(int64(x)) {
+			return nil, apperr.E("query.upsert", apperr.CodeValidation, "invalid version", nil).WithDetail("field", "version")
+		}
+		n = int64(x)
+	case string:
+		parsed, err := strconv.ParseInt(x, 10, 64)
+		if err != nil {
+			return nil, apperr.E("query.upsert", apperr.CodeValidation, "invalid version", err).WithDetail("field", "version")
+		}
+		n = parsed
+	default:
+		return nil, apperr.E("query.upsert", apperr.CodeValidation, "invalid version", nil).WithDetail("field", "version")
+	}
+	if n < 1 {
+		return nil, apperr.E("query.upsert", apperr.CodeValidation, "invalid version", nil).WithDetail("field", "version")
+	}
+	return &n, nil
 }
 
 func (s *Service) del(ctx context.Context, exec sqlExecutor, req DeleteRequest) error {

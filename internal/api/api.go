@@ -246,6 +246,7 @@ func New(deps Deps) (http.Handler, error) {
 	mux.HandleFunc("GET /api/collections/{name}/records/aggregate", s.handleAggregateRecords)
 	mux.HandleFunc("POST /api/collections/{name}/records", s.handleCreateRecord)
 	mux.HandleFunc("POST /api/collections/{name}/records/batch", s.handleBatchRecords)
+	mux.HandleFunc("POST /api/collections/{name}/records/upsert", s.handleUpsertRecord)
 	mux.HandleFunc("GET /api/collections/{name}/records/{id}", s.handleGetRecord)
 	mux.HandleFunc("PATCH /api/collections/{name}/records/{id}", s.handleUpdateRecord)
 	mux.HandleFunc("DELETE /api/collections/{name}/records/{id}", s.handleDeleteRecord)

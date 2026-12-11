@@ -236,6 +236,65 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rec)
 }
 
+func (s *Server) handleUpsertRecord(w http.ResponseWriter, r *http.Request) {
+	var data map[string]any
+	if err := s.decodeJSON(w, r, &data); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	expected, err := parseIfMatch(r.Header.Get("If-Match"))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if expected == nil {
+		if raw, ok := data["version"]; ok {
+			expected, err = versionFromValue(raw)
+			if err != nil {
+				s.writeError(w, r, err)
+				return
+			}
+		}
+	}
+	delete(data, "version")
+
+	collection := r.PathValue("name")
+	var createAuthorize, updateAuthorize query.WriteAuthorizer
+	if s.policy != nil {
+		principal := s.principal(r)
+		createAuthorize = s.writeAuthorizer(schema.ActionCreate, collection, principal)
+		updateAuthorize = s.writeAuthorizer(schema.ActionUpdate, collection, principal)
+	}
+	result, err := s.query.Upsert(r.Context(), query.UpsertRequest{
+		Collection:      collection,
+		Data:            data,
+		Version:         expected,
+		CreateAuthorize: createAuthorize,
+		UpdateAuthorize: updateAuthorize,
+	})
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	rec := result.Record
+	if s.policy != nil {
+		t, _ := s.table(collection)
+		rec, err = s.projectOne(r, t, rec, "")
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+	}
+	status := http.StatusOK
+	if result.Created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, rec)
+}
+
 func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request) {
 	expected, err := parseIfMatch(r.Header.Get("If-Match"))
 	if err != nil {
