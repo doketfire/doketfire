@@ -30,6 +30,9 @@ type Config struct {
 	// Webhooks are operator-configured outbound event deliveries over the
 	// realtime outbox. Empty disables the feature entirely.
 	Webhooks []WebhookConfig `yaml:"webhooks"`
+	// Jobs are operator-configured scheduled tasks (cron-lite). Empty
+	// disables the scheduler entirely, leaving startup behavior unchanged.
+	Jobs []JobConfig `yaml:"jobs"`
 	// Mail configures transactional email (password reset, verification).
 	// An empty Host disables those flows.
 	Mail MailConfig `yaml:"mail"`
@@ -59,6 +62,18 @@ type WebhookConfig struct {
 	Actions     []string `yaml:"actions,omitempty"`
 	Secret      string   `yaml:"secret,omitempty"`
 	SecretEnv   string   `yaml:"secret_env,omitempty"`
+}
+
+// JobConfig is one scheduled job (cron-lite). Exactly one of SQL or URL
+// must be set: SQL jobs execute a single statement against the application
+// database, URL jobs POST {"job": name} as JSON to the URL. Every is the
+// interval between runs (e.g. "24h"); the first run happens one interval
+// after startup, not immediately.
+type JobConfig struct {
+	Name  string   `yaml:"name"`
+	Every Duration `yaml:"every"`
+	SQL   string   `yaml:"sql,omitempty"`
+	URL   string   `yaml:"url,omitempty"`
 }
 
 // ServerConfig configures the HTTP/TLS listener.
@@ -305,6 +320,11 @@ func normalize(cfg *Config) {
 	cfg.Storage.Driver = strings.ToLower(strings.TrimSpace(cfg.Storage.Driver))
 	cfg.Storage.LocalDir = strings.TrimSpace(cfg.Storage.LocalDir)
 	cfg.Observability.LogLevel = strings.ToLower(strings.TrimSpace(cfg.Observability.LogLevel))
+	for i := range cfg.Jobs {
+		cfg.Jobs[i].Name = strings.TrimSpace(cfg.Jobs[i].Name)
+		cfg.Jobs[i].SQL = strings.TrimSpace(cfg.Jobs[i].SQL)
+		cfg.Jobs[i].URL = strings.TrimSpace(cfg.Jobs[i].URL)
+	}
 }
 
 func applyEnv(cfg *Config) error {
@@ -679,6 +699,38 @@ func (c Config) Validate() error {
 		}
 	}
 
+	seenJobs := make(map[string]struct{}, len(c.Jobs))
+	for i, job := range c.Jobs {
+		name := strings.TrimSpace(job.Name)
+		if name == "" {
+			return fmt.Errorf("config: jobs[%d].name is required", i)
+		}
+		if _, dup := seenJobs[name]; dup {
+			return fmt.Errorf("config: jobs[%d].name %q is duplicated", i, name)
+		}
+		seenJobs[name] = struct{}{}
+		if job.Every <= 0 {
+			return fmt.Errorf("config: jobs[%d].every must be positive", i)
+		}
+		sqlStmt := strings.TrimSpace(job.SQL)
+		jobURL := strings.TrimSpace(job.URL)
+		switch {
+		case sqlStmt != "" && jobURL != "":
+			return fmt.Errorf("config: jobs[%d].sql and jobs[%d].url are mutually exclusive: exactly one of sql or url must be set", i, i)
+		case sqlStmt == "" && jobURL == "":
+			return fmt.Errorf("config: jobs[%d]: exactly one of sql or url must be set", i)
+		case jobURL != "":
+			parsed, err := url.Parse(jobURL)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				return fmt.Errorf("config: jobs[%d].url must be an http(s) URL", i)
+			}
+		default:
+			if err := validateJobSQL(sqlStmt); err != nil {
+				return fmt.Errorf("config: jobs[%d].sql: %w", i, err)
+			}
+		}
+	}
+
 	if c.Mail.Host != "" {
 		if strings.TrimSpace(c.Mail.From) == "" {
 			return errors.New("config: mail.from is required when mail.host is set")
@@ -694,4 +746,42 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: invalid observability.log_level %q", c.Observability.LogLevel)
 	}
 	return nil
+}
+
+// validateJobSQL mirrors the single-statement guard of the admin SQL console
+// (internal/api): one trailing semicolon is tolerated, but a semicolon
+// outside quoted literals means a second statement and is rejected.
+func validateJobSQL(stmt string) error {
+	s := strings.TrimSuffix(strings.TrimSpace(stmt), ";")
+	if strings.TrimSpace(s) == "" {
+		return errors.New("sql statement is empty")
+	}
+	if jobSQLHasMultipleStatements(s) {
+		return errors.New("only a single SQL statement is allowed")
+	}
+	return nil
+}
+
+// jobSQLHasMultipleStatements reports whether stmt contains a semicolon
+// outside of single- or double-quoted literals (a trailing semicolon was
+// already cut).
+func jobSQLHasMultipleStatements(stmt string) bool {
+	inSingle, inDouble := false, false
+	for i := 0; i < len(stmt); i++ {
+		switch stmt[i] {
+		case '\'':
+			if inSingle && i+1 < len(stmt) && stmt[i+1] == '\'' {
+				i++ // escaped quote inside a string literal
+				continue
+			}
+			inSingle = !inSingle
+		case '"':
+			inDouble = !inDouble
+		case ';':
+			if !inSingle && !inDouble {
+				return true
+			}
+		}
+	}
+	return false
 }

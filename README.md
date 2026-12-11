@@ -9,10 +9,11 @@ Doketfire is a self-hosted backend in a single Go binary. It provides a REST API
 ## Features
 
 - Declarative collections, fields, indexes, relationships, and permissions.
-- JSON REST API with filtering, sorting, pagination, batch writes, and relation expansion (`?expand=author_id`).
+- JSON REST API with filtering, sorting, pagination, batch writes, id-based upsert, and relation expansion (`?expand=author_id`).
 - Password and OAuth2/OIDC authentication (GitHub, Google, or any provider declared in config), JWTs, API keys, anonymous sign-in, Firebase-style custom tokens for trusted backends, password reset / email verification over SMTP (standard library only; disabled until `mail:` is configured), and self-service session listing/revocation.
 - CEL access rules and server-sent realtime events with per-subscription filters (`posts?filter=published = true`).
 - Outbound webhooks over the same transactional outbox: HMAC-signed, retried with backoff, filtered by collection and action.
+- Scheduled jobs from config (`jobs:`): single-statement SQL or a webhook ping on an interval, with no overlapping runs.
 - Superuser SQL console (`POST /api/admin/sql`) for inspection and repairs the REST surface cannot express.
 - Local file uploads and an embedded admin panel at `/_/`.
 - Add fields from the admin panel and apply them without restarting. The panel updates the configured schema YAML, so the server needs write access to that file.
@@ -137,6 +138,10 @@ webhooks:
     collections: [posts]
     actions: [create, update]
     secret_env: DOKET_WEBHOOK_CRM_SECRET
+jobs:
+  - name: nightly-optimize
+    every: 24h
+    sql: "PRAGMA optimize"
 mail:
   host: smtp.example.com
   port: 587
