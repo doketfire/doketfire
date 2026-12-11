@@ -186,7 +186,7 @@ func isPublicPath(path string) bool {
 		"/api/auth/register", "/api/auth/login", "/api/auth/refresh",
 		"/api/auth/anonymous", "/api/auth/custom-token/exchange", "/api/auth/methods",
 		"/api/auth/password-reset/request", "/api/auth/password-reset/confirm",
-		"/api/auth/verification/confirm":
+		"/api/auth/verification/confirm", "/api/auth/email-change/confirm":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/auth/oauth/")

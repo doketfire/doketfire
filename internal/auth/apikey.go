@@ -156,7 +156,8 @@ func (s *Service) authenticateAPIKey(ctx context.Context, token string) (authn.P
 	prefix := parts[0]
 	want := hashToken(token)
 
-	var id, userID, role, email, rawScopes string
+	var id, userID, role, rawScopes string
+	var email sql.NullString
 	var expiresAt, revokedAt sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT k.id, k.user_id, u.role, u.email, k.scopes, k.expires_at, k.revoked_at
@@ -193,7 +194,7 @@ func (s *Service) authenticateAPIKey(ctx context.Context, token string) (authn.P
 		ID:     userID,
 		KeyID:  id,
 		Role:   role,
-		Email:  email,
+		Email:  email.String,
 		Scopes: scopes,
 	}, nil
 }

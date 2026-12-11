@@ -117,7 +117,8 @@ func isAuthRateLimited(r *http.Request) bool {
 	case "/api/auth/login", "/api/auth/register",
 		"/api/auth/anonymous", "/api/auth/custom-token/exchange",
 		"/api/auth/password-reset/request", "/api/auth/password-reset/confirm",
-		"/api/auth/verification/confirm":
+		"/api/auth/verification/confirm",
+		"/api/auth/email-change/request", "/api/auth/email-change/confirm":
 		return true
 	default:
 		return false

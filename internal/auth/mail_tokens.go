@@ -22,12 +22,14 @@ import (
 const (
 	passwordResetTokenType     = "password-reset"
 	emailVerificationTokenType = "email-verification"
+	emailChangeTokenType       = "email-change"
 )
 
 // Lifetimes for email tokens.
 const (
 	PasswordResetTokenTTL     = 30 * time.Minute
 	EmailVerificationTokenTTL = 72 * time.Hour
+	EmailChangeTokenTTL       = time.Hour
 )
 
 // mailNotConfigured is returned by the request endpoints when no Mailer is
@@ -132,6 +134,93 @@ func (s *Service) ConfirmEmailVerification(ctx context.Context, rawToken string)
 	})
 }
 
+// RequestEmailChange emails an email-change token to the new address. To
+// avoid account enumeration it is a silent no-op when the new address is the
+// account's current email or is already owned by another account. Email-less
+// (anonymous) accounts may request a change: possession of the new inbox is
+// proven at confirm time.
+func (s *Service) RequestEmailChange(ctx context.Context, userID, newEmail string) error {
+	if s.cfg.Mailer == nil {
+		return mailNotConfigured()
+	}
+	normalized, err := normalizeEmail(newEmail)
+	if err != nil {
+		return err
+	}
+	user, err := s.userByID(ctx, s.db, strings.TrimSpace(userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return apperr.E("auth.email_change.request", apperr.CodeNotFound, "user not found", err)
+	}
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(normalized, user.Email) {
+		return nil
+	}
+	owner, err := s.userByEmail(ctx, s.db, normalized)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && owner.ID != user.ID {
+		return nil
+	}
+	token, err := s.signEmailChangeToken(user, normalized)
+	if err != nil {
+		return err
+	}
+	body := mailBody(s.cfg.MailAppURL, "/change-email", token,
+		"Confirm this email change. Confirming will change your login email to this new address and sign out all sessions.")
+	return s.sendMail(ctx, normalized, "Doketfire email change", body)
+}
+
+// ConfirmEmailChange verifies an email-change token and replaces the account
+// email (marking it verified, since control of the new inbox is proven) and
+// revokes every refresh session in the same transaction. API keys are not
+// revoked.
+func (s *Service) ConfirmEmailChange(ctx context.Context, rawToken string) error {
+	uid, newEmail, err := s.parseEmailChangeToken(rawToken)
+	if err != nil {
+		return err
+	}
+	ms := s.now().UnixMilli()
+	return store.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		user, err := s.userByID(ctx, tx, uid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return apperr.E("auth.email_change.confirm", apperr.CodeNotFound, "user not found", nil)
+		}
+		if err != nil {
+			return err
+		}
+		oldEmail := user.Email
+		result, err := tx.ExecContext(ctx, `
+			UPDATE _dk_users SET email = ?, verified = 1, updated_at = ?, version = version + 1
+			WHERE id = ?`, newEmail, ms, uid)
+		if err != nil {
+			if isConflict(err) {
+				return apperr.E("auth.email_change.confirm", apperr.CodeConflict, "email is already registered", err).
+					WithDetail("field", "email")
+			}
+			return fmt.Errorf("auth: change user email: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("auth: change user email: %w", err)
+		}
+		if affected == 0 {
+			return apperr.E("auth.email_change.confirm", apperr.CodeNotFound, "user not found", nil)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE _dk_sessions SET revoked_at = ?
+			WHERE user_id = ? AND revoked_at IS NULL`, ms, uid); err != nil {
+			return fmt.Errorf("auth: revoke user sessions: %w", err)
+		}
+		return s.insertAudit(ctx, tx, uid, "user.email_changed", uid, map[string]any{
+			"email":          newEmail,
+			"previous_email": oldEmail,
+		})
+	})
+}
+
 func (s *Service) sendMail(ctx context.Context, to, subject, body string) error {
 	if err := s.cfg.Mailer.Send(ctx, to, subject, body); err != nil {
 		return fmt.Errorf("auth: send email: %w", err)
@@ -152,6 +241,16 @@ func mailBody(appURL, path, token, explanation string) string {
 }
 
 func (s *Service) signMailToken(user User, purpose string, ttl time.Duration) (string, error) {
+	return s.signMailTokenWithNewEmail(user, purpose, ttl, "")
+}
+
+// signEmailChangeToken signs an email-change token bound to newEmail (the
+// new_email claim), which confirm requires.
+func (s *Service) signEmailChangeToken(user User, newEmail string) (string, error) {
+	return s.signMailTokenWithNewEmail(user, emailChangeTokenType, EmailChangeTokenTTL, newEmail)
+}
+
+func (s *Service) signMailTokenWithNewEmail(user User, purpose string, ttl time.Duration, newEmail string) (string, error) {
 	now := s.now()
 	claims := accessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -165,6 +264,7 @@ func (s *Service) signMailToken(user User, purpose string, ttl time.Duration) (s
 		},
 		Email:     user.Email,
 		TokenType: purpose,
+		NewEmail:  newEmail,
 	}
 	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.cfg.Secret)
 	if err != nil {
@@ -174,9 +274,36 @@ func (s *Service) signMailToken(user User, purpose string, ttl time.Duration) (s
 }
 
 func (s *Service) parseMailToken(raw, purpose string) (string, error) {
+	claims, err := s.parseMailTokenClaims(raw, purpose)
+	if err != nil {
+		return "", err
+	}
+	return claims.Subject, nil
+}
+
+// parseEmailChangeToken verifies an email-change token and returns its
+// subject and normalized new_email claim. An empty or malformed new_email
+// claim is unauthorized: only tokens minted by RequestEmailChange bind a
+// target address.
+func (s *Service) parseEmailChangeToken(raw string) (string, string, error) {
+	claims, err := s.parseMailTokenClaims(raw, emailChangeTokenType)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.TrimSpace(claims.NewEmail) == "" {
+		return "", "", unauthorized("invalid token")
+	}
+	normalized, err := normalizeEmail(claims.NewEmail)
+	if err != nil {
+		return "", "", unauthorized("invalid token")
+	}
+	return claims.Subject, normalized, nil
+}
+
+func (s *Service) parseMailTokenClaims(raw, purpose string) (*accessClaims, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", unauthorized("token is required")
+		return nil, unauthorized("token is required")
 	}
 	parser := jwt.NewParser(jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	token, err := parser.ParseWithClaims(raw, &accessClaims{}, func(t *jwt.Token) (any, error) {
@@ -186,20 +313,20 @@ func (s *Service) parseMailToken(raw, purpose string) (string, error) {
 		return s.cfg.Secret, nil
 	})
 	if err != nil || token == nil || !token.Valid {
-		return "", unauthorized("invalid token")
+		return nil, unauthorized("invalid token")
 	}
 	claims, ok := token.Claims.(*accessClaims)
 	if !ok || claims.Subject == "" {
-		return "", unauthorized("invalid token")
+		return nil, unauthorized("invalid token")
 	}
 	if claims.TokenType != purpose {
-		return "", unauthorized("token is not a " + purpose + " token")
+		return nil, unauthorized("token is not a " + purpose + " token")
 	}
 	if claims.Issuer != s.cfg.Issuer || !slices.Contains(claims.Audience, s.cfg.Audience) {
-		return "", unauthorized("invalid token")
+		return nil, unauthorized("invalid token")
 	}
 	if claims.ExpiresAt == nil || claims.ExpiresAt.Before(s.now()) {
-		return "", unauthorized("token expired")
+		return nil, unauthorized("token expired")
 	}
-	return claims.Subject, nil
+	return claims, nil
 }

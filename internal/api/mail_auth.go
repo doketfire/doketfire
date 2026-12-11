@@ -17,6 +17,10 @@ type mailTokenRequest struct {
 	Token string `json:"token"`
 }
 
+type emailChangeRequest struct {
+	Email string `json:"email"`
+}
+
 func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuthService(w, r) {
 		return
@@ -59,6 +63,42 @@ func (s *Server) handleVerificationRequest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := s.authService.RequestEmailVerification(r.Context(), principal.ID); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleEmailChangeRequest(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuthService(w, r) {
+		return
+	}
+	principal, ok := s.requirePrincipal(w, r)
+	if !ok {
+		return
+	}
+	var req emailChangeRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if err := s.authService.RequestEmailChange(r.Context(), principal.ID, req.Email); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleEmailChangeConfirm(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuthService(w, r) {
+		return
+	}
+	var req mailTokenRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if err := s.authService.ConfirmEmailChange(r.Context(), req.Token); err != nil {
 		s.writeError(w, r, err)
 		return
 	}

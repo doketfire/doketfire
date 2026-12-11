@@ -95,6 +95,12 @@ func authOpenAPIPaths() map[string]any {
 		"/api/auth/keys/{id}": map[string]any{
 			"delete": securedOperation("revokeApiKey", "Revoke an API key", []string{"auth"}, noContent, secured),
 		},
+		"/api/auth/email-change/request": map[string]any{
+			"post": securedOperation("requestEmailChange", "Request an email change", []string{"auth"}, ok, secured),
+		},
+		"/api/auth/email-change/confirm": map[string]any{
+			"post": operation("confirmEmailChange", "Confirm an email change", []string{"auth"}, ok),
+		},
 		"/api/auth/oauth/{provider}": map[string]any{
 			"get": operation("startOAuth", "Start a GitHub or Google OAuth flow", []string{"auth"}, ok),
 		},

@@ -25,6 +25,7 @@ type accessClaims struct {
 	Scopes    []string       `json:"scopes,omitempty"`
 	Claims    map[string]any `json:"claims,omitempty"`
 	TokenType string         `json:"token_type,omitempty"`
+	NewEmail  string         `json:"new_email,omitempty"`
 }
 
 // Tokens is the response returned by register, login and refresh.

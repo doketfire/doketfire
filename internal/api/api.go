@@ -229,6 +229,8 @@ func New(deps Deps) (http.Handler, error) {
 	mux.HandleFunc("POST /api/auth/password-reset/confirm", s.handlePasswordResetConfirm)
 	mux.HandleFunc("POST /api/auth/verification/request", s.handleVerificationRequest)
 	mux.HandleFunc("POST /api/auth/verification/confirm", s.handleVerificationConfirm)
+	mux.HandleFunc("POST /api/auth/email-change/request", s.handleEmailChangeRequest)
+	mux.HandleFunc("POST /api/auth/email-change/confirm", s.handleEmailChangeConfirm)
 	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/methods", s.handleAuthMethods)

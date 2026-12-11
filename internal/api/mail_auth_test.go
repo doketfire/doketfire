@@ -206,3 +206,59 @@ func TestMailAuthEndpoints(t *testing.T) {
 		t.Fatalf("login with new password status = %d, want 200, body %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestEmailChangeEndpoints(t *testing.T) {
+	t.Parallel()
+	env, fake := newMailEnv(t)
+	access := registerViaAPI(t, env, "before@example.com", "correct horse battery")
+
+	// Request requires authentication.
+	body, _ := json.Marshal(map[string]string{"email": "after@example.com"})
+	rec := env.request(t, http.MethodPost, "/api/auth/email-change/request", string(body), nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("email-change request without auth status = %d, want 401, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Confirm with a bogus token is rejected (public route, still 401).
+	body, _ = json.Marshal(map[string]string{"token": "bogus"})
+	rec = env.request(t, http.MethodPost, "/api/auth/email-change/confirm", string(body), nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("email-change confirm (bogus) status = %d, want 401, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Authenticated request mails only the new address.
+	body, _ = json.Marshal(map[string]string{"email": "after@example.com"})
+	rec = env.request(t, http.MethodPost, "/api/auth/email-change/request", string(body),
+		map[string]string{"Authorization": "Bearer " + access})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("email-change request status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	mails := fake.messages()
+	if len(mails) != 1 || mails[0].to != "after@example.com" || mails[0].subject != "Doketfire email change" {
+		t.Fatalf("mails = %+v, want one email-change mail to the new address", mails)
+	}
+	if !strings.Contains(mails[0].body, "https://app.example.com/change-email?token=") {
+		t.Fatalf("mail body missing change-email link:\n%s", mails[0].body)
+	}
+	token := mailTokenFromBody(t, mails[0].body)
+
+	// Confirm is public: no Authorization header.
+	body, _ = json.Marshal(map[string]string{"token": token})
+	rec = env.request(t, http.MethodPost, "/api/auth/email-change/confirm", string(body), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("email-change confirm status = %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// /me reflects the new email (the pre-change access token still
+	// identifies the account; /me loads the user from the store).
+	rec = env.request(t, http.MethodGet, "/api/auth/me", "",
+		map[string]string{"Authorization": "Bearer " + access})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("me status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	me := decodeMap(t, rec)
+	user, _ := me["user"].(map[string]any)
+	if user["email"] != "after@example.com" || user["verified"] != true {
+		t.Fatalf("user after email change = %+v, want after@example.com verified=true", user)
+	}
+}
