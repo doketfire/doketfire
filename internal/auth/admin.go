@@ -104,16 +104,18 @@ func (s *Service) ListSessions(ctx context.Context, kind string, limit int) ([]S
 	for rows.Next() {
 		var (
 			session   Session
+			email     sql.NullString // email-less accounts (anonymous/custom tokens) have NULL
 			revokedAt sql.NullInt64
 			lastUsed  sql.NullInt64
 		)
 		if err := rows.Scan(
-			&session.ID, &session.UserID, &session.Email, &session.Role,
+			&session.ID, &session.UserID, &email, &session.Role,
 			&session.Family, &session.CreatedAt, &session.ExpiresAt,
 			&revokedAt, &lastUsed,
 		); err != nil {
 			return nil, fmt.Errorf("auth: scan session: %w", err)
 		}
+		session.Email = email.String
 		if revokedAt.Valid {
 			value := revokedAt.Int64
 			session.RevokedAt = &value

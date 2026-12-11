@@ -98,3 +98,39 @@ func TestRevokeOwnSessionOwnership(t *testing.T) {
 		t.Fatalf("unknown session error = %v, want CodeNotFound", err)
 	}
 }
+
+// Regression: the admin session list joins _dk_users.email; accounts created
+// without one (anonymous, custom-token provisioned) have NULL email and must
+// not break the scan (the panel's session modal returned 500).
+func TestListSessionsToleratesEmailLessAccounts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc := newTestService(t, openAuthDB(t), Config{})
+
+	anon, err := svc.SignInAnonymous(ctx)
+	if err != nil {
+		t.Fatalf("SignInAnonymous: %v", err)
+	}
+	if _, err := svc.Register(ctx, RegisterRequest{Email: "regular@example.com", Password: "correct horse battery"}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	for _, kind := range []string{"", "user"} {
+		sessions, err := svc.ListSessions(ctx, kind, 100)
+		if err != nil {
+			t.Fatalf("ListSessions(kind=%q): %v", kind, err)
+		}
+		found := false
+		for _, session := range sessions {
+			if session.UserID == anon.User.ID {
+				found = true
+				if session.Email != "" {
+					t.Fatalf("anonymous session email = %q, want empty", session.Email)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("anonymous session missing in ListSessions(kind=%q): %+v", kind, sessions)
+		}
+	}
+}
