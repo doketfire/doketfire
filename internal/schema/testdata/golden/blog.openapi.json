@@ -86,9 +86,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }
@@ -237,9 +237,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }
@@ -499,9 +499,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }
@@ -655,9 +655,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }
@@ -922,9 +922,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }
@@ -1078,9 +1078,9 @@
             }
           },
           {
-            "name": "include",
+            "name": "expand",
             "in": "query",
-            "description": "Comma-separated relations to include",
+            "description": "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)",
             "schema": {
               "type": "string"
             }

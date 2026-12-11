@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -157,7 +158,30 @@ func (s *Service) oauthProvider(name string) (OAuthProviderConfig, oauthEndpoint
 		return OAuthProviderConfig{}, oauthEndpoints{}, apperr.E("auth.oauth", apperr.CodeInternal,
 			"oauth provider is misconfigured", nil).WithDetail("provider", name)
 	}
-	return cfg, oauthEndpoints_fromConfig(name, cfg), nil
+	endpoints := oauthEndpoints_fromConfig(name, cfg)
+	for _, endpoint := range []string{endpoints.authorize, endpoints.token, endpoints.user} {
+		parsed, err := url.Parse(endpoint)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return OAuthProviderConfig{}, oauthEndpoints{}, apperr.E("auth.oauth", apperr.CodeInternal,
+				"oauth provider is misconfigured: endpoint URLs are required", nil).WithDetail("provider", name)
+		}
+	}
+	return cfg, endpoints, nil
+}
+
+// OAuthProviders returns the sorted names of usable OAuth providers:
+// configured with credentials and resolvable endpoints. Misconfigured
+// entries are omitted (they would fail at BeginOAuth anyway). It backs
+// GET /api/auth/methods so clients render exactly the options on offer.
+func (s *Service) OAuthProviders() []string {
+	names := make([]string, 0, len(s.cfg.OAuth))
+	for name := range s.cfg.OAuth {
+		if _, _, err := s.oauthProvider(name); err == nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func oauthEndpoints_fromConfig(name string, cfg OAuthProviderConfig) oauthEndpoints {
@@ -285,9 +309,15 @@ func (s *Service) fetchOAuthEmail(ctx context.Context, provider string, endpoint
 		return "", false, unauthorized("invalid oauth profile")
 	}
 	email, _ := profile["email"].(string)
+	// Generic OIDC/Google-style verification claims. Providers without an
+	// explicit verified flag fail closed (CompleteOAuth rejects them);
+	// GitHub keeps its dedicated emails-endpoint handling below.
 	verified := false
-	if provider == "google" {
-		verified, _ = profile["verified_email"].(bool)
+	if flag, ok := profile["email_verified"].(bool); ok && flag {
+		verified = true
+	}
+	if flag, ok := profile["verified_email"].(bool); ok && flag {
+		verified = true
 	}
 	if provider == "github" {
 		verified = true

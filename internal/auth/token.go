@@ -20,9 +20,11 @@ import (
 
 type accessClaims struct {
 	jwt.RegisteredClaims
-	Role   string   `json:"role,omitempty"`
-	Email  string   `json:"email,omitempty"`
-	Scopes []string `json:"scopes,omitempty"`
+	Role      string         `json:"role,omitempty"`
+	Email     string         `json:"email,omitempty"`
+	Scopes    []string       `json:"scopes,omitempty"`
+	Claims    map[string]any `json:"claims,omitempty"`
+	TokenType string         `json:"token_type,omitempty"`
 }
 
 // Tokens is the response returned by register, login and refresh.
@@ -34,6 +36,12 @@ type Tokens struct {
 }
 
 func (s *Service) signAccessToken(user User, scopes []string) (string, int64, error) {
+	return s.signAccessTokenWithClaims(user, scopes, nil)
+}
+
+// signAccessTokenWithClaims additionally embeds caller-supplied claims (from a
+// custom token exchange) so policy rules can read them as request.auth.claims.
+func (s *Service) signAccessTokenWithClaims(user User, scopes []string, extra map[string]any) (string, int64, error) {
 	now := s.now()
 	expires := now.Add(s.cfg.AccessTTL)
 	claims := accessClaims{
@@ -49,6 +57,7 @@ func (s *Service) signAccessToken(user User, scopes []string) (string, int64, er
 		Role:   user.Role,
 		Email:  user.Email,
 		Scopes: scopes,
+		Claims: extra,
 	}
 	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.cfg.Secret)
 	if err != nil {
@@ -73,6 +82,12 @@ func (s *Service) parseAccessToken(raw string) (authn.Principal, error) {
 	if !ok || claims.Subject == "" {
 		return zero, unauthorized("invalid access token")
 	}
+	if claims.TokenType != "" {
+		// Single-purpose tokens (custom tokens, password-reset and
+		// verification tokens) share the signing secret but are never
+		// accepted as access tokens; each must go through its own endpoint.
+		return zero, unauthorized("single-purpose token cannot be used as an access token")
+	}
 	if claims.Issuer != s.cfg.Issuer || !slices.Contains(claims.Audience, s.cfg.Audience) {
 		return zero, unauthorized("invalid access token")
 	}
@@ -84,6 +99,7 @@ func (s *Service) parseAccessToken(raw string) (authn.Principal, error) {
 		Role:   claims.Role,
 		Email:  claims.Email,
 		Scopes: append([]string(nil), claims.Scopes...),
+		Claims: claims.Claims,
 	}, nil
 }
 

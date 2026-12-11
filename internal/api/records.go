@@ -50,6 +50,17 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 		// Fetch full rows; column rules are applied after policy evaluation.
 		queryFields = ""
 	}
+	var expands []expandPath
+	if expandRaw := r.URL.Query().Get("expand"); expandRaw != "" {
+		t, _ := s.table(collection)
+		parsed, err := parseExpand(expandRaw, t, s)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		expands = parsed
+	}
+
 	page, err := s.query.List(r.Context(), query.ListRequest{
 		Collection:   collection,
 		Filter:       r.URL.Query().Get("filter"),
@@ -65,6 +76,7 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	originals := page.Records
 	if s.policy != nil {
 		t, _ := s.table(collection)
 		records, err := s.project(r, t, page.Records, userFields)
@@ -73,6 +85,13 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page.Records = records
+	}
+	if len(expands) > 0 {
+		t, _ := s.table(collection)
+		if err := s.applyExpand(r, t, originals, page.Records, expands); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -97,6 +116,7 @@ func (s *Server) handleGetRecord(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	full := rec
 	if s.policy != nil {
 		t, _ := s.table(collection)
 		allowed, err := s.policy.CanRead(t, s.principal(r), rec)
@@ -111,6 +131,18 @@ func (s *Server) handleGetRecord(w http.ResponseWriter, r *http.Request) {
 		}
 		rec, err = s.projectOne(r, t, rec, userFields)
 		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+	}
+	if expandRaw := r.URL.Query().Get("expand"); expandRaw != "" {
+		t, _ := s.table(collection)
+		expands, err := parseExpand(expandRaw, t, s)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		if err := s.applyExpand(r, t, []map[string]any{full}, []map[string]any{rec}, expands); err != nil {
 			s.writeError(w, r, err)
 			return
 		}

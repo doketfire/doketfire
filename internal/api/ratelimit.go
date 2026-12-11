@@ -114,7 +114,10 @@ func isAuthRateLimited(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/api/auth/login", "/api/auth/register":
+	case "/api/auth/login", "/api/auth/register",
+		"/api/auth/anonymous", "/api/auth/custom-token/exchange",
+		"/api/auth/password-reset/request", "/api/auth/password-reset/confirm",
+		"/api/auth/verification/confirm":
 		return true
 	default:
 		return false

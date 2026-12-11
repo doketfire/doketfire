@@ -20,6 +20,13 @@ import (
 	"github.com/doketfire/doketfire/internal/store"
 )
 
+// Mailer delivers transactional email (password reset, verification).
+// Implementations live outside this package (see internal/mailer) so auth
+// stays transport-agnostic and testable with a fake.
+type Mailer interface {
+	Send(ctx context.Context, to, subject, body string) error
+}
+
 // Config controls token lifetimes, signing keys and external providers.
 type Config struct {
 	Secret     []byte
@@ -31,6 +38,12 @@ type Config struct {
 	OAuth      map[string]OAuthProviderConfig
 	HTTPClient *http.Client
 	StateTTL   time.Duration
+	// Mailer delivers password-reset and verification emails. Nil disables
+	// those flows; the endpoints then report that mail is not configured.
+	Mailer Mailer
+	// MailAppURL is the public base URL used to build reset/verify links in
+	// emails. Empty means the email carries the bare token instead.
+	MailAppURL string
 }
 
 // Service is the v1 authentication service.
@@ -81,12 +94,16 @@ func New(db store.DB, cfg Config) (*Service, error) {
 	}, nil
 }
 
-// User is the public representation of an authenticated user.
+// User is the public representation of an authenticated user. Email and the
+// stored password hash may be empty for accounts created without either
+// (anonymous sign-in, custom-token provisioning); such accounts are marked
+// Anonymous only when they were created through anonymous sign-in.
 type User struct {
 	ID        string `json:"id"`
 	Email     string `json:"email"`
 	Role      string `json:"role"`
 	Verified  bool   `json:"verified"`
+	Anonymous bool   `json:"anonymous"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
 	Version   int64  `json:"version"`
@@ -236,6 +253,11 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*AuthResult, err
 	if err != nil {
 		return nil, err
 	}
+	if user.passwordHash == "" {
+		// Email-less or password-less accounts (anonymous sign-in, custom
+		// tokens) cannot authenticate with a password.
+		return nil, invalidCredentials()
+	}
 	ok, err := VerifyPassword(user.passwordHash, req.Password)
 	if err != nil || !ok {
 		return nil, invalidCredentials()
@@ -384,6 +406,10 @@ func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
 }
 
 func (s *Service) issueTokens(ctx context.Context, exec execer, user User, familyID string) (Tokens, error) {
+	return s.issueTokensWithClaims(ctx, exec, user, familyID, nil)
+}
+
+func (s *Service) issueTokensWithClaims(ctx context.Context, exec execer, user User, familyID string, extra map[string]any) (Tokens, error) {
 	if familyID == "" {
 		familyID = ulid.Make().String()
 	}
@@ -401,7 +427,7 @@ func (s *Service) issueTokens(ctx context.Context, exec execer, user User, famil
 	if err != nil {
 		return Tokens{}, fmt.Errorf("auth: insert session: %w", err)
 	}
-	access, expiresIn, err := s.signAccessToken(user, nil)
+	access, expiresIn, err := s.signAccessTokenWithClaims(user, nil, extra)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -413,29 +439,35 @@ func (s *Service) issueTokens(ctx context.Context, exec execer, user User, famil
 	}, nil
 }
 
+const userColumns = `id, email, password_hash, role, verified, anonymous, created_at, updated_at, version`
+
 func (s *Service) userByEmail(ctx context.Context, q queryer, email string) (User, error) {
 	return scanUser(q.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, role, verified, created_at, updated_at, version
+		SELECT `+userColumns+`
 		FROM _dk_users WHERE email = ? COLLATE NOCASE`, email))
 }
 
 func (s *Service) userByID(ctx context.Context, q queryer, id string) (User, error) {
 	return scanUser(q.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, role, verified, created_at, updated_at, version
+		SELECT `+userColumns+`
 		FROM _dk_users WHERE id = ?`, id))
 }
 
 func scanUser(row *sql.Row) (User, error) {
 	var u User
-	var verified int64
+	var email, passwordHash sql.NullString
+	var verified, anonymous int64
 	err := row.Scan(
-		&u.ID, &u.Email, &u.passwordHash, &u.Role, &verified,
+		&u.ID, &email, &passwordHash, &u.Role, &verified, &anonymous,
 		&u.CreatedAt, &u.UpdatedAt, &u.Version,
 	)
 	if err != nil {
 		return User{}, err
 	}
+	u.Email = email.String
+	u.passwordHash = passwordHash.String
 	u.Verified = verified != 0
+	u.Anonymous = anonymous != 0
 	return u, nil
 }
 

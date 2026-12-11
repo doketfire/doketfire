@@ -32,6 +32,7 @@ type Publisher struct {
 	mu        sync.Mutex
 	seq       int64
 	published uint64
+	onPublish func([]Event)
 }
 
 // NewPublisher builds a poller. startSeq is the last sequence already handled
@@ -64,6 +65,17 @@ func NewPublisher(outbox Outbox, hub *Hub, opts PublisherOptions) (*Publisher, e
 		batch:    opts.BatchSize,
 		seq:      opts.StartSeq,
 	}, nil
+}
+
+// SetOnPublish installs an optional callback invoked with each published
+// batch after hub fan-out (used by the webhook dispatcher). The callback
+// must be fast and non-blocking: it only enqueues work. Because publication
+// is at-least-once across restarts, callbacks must tolerate duplicates and
+// deduplicate by Event.Seq when that matters.
+func (p *Publisher) SetOnPublish(fn func([]Event)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onPublish = fn
 }
 
 // Run polls until ctx is cancelled. It returns ctx.Err().
@@ -108,7 +120,12 @@ func (p *Publisher) PollOnce(ctx context.Context) (int, error) {
 		}
 	}
 	p.published += uint64(len(events))
+	onPublish := p.onPublish
 	p.mu.Unlock()
+
+	if onPublish != nil {
+		onPublish(events)
+	}
 	return len(events), nil
 }
 

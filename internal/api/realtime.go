@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/doketfire/doketfire/internal/apperr"
 	"github.com/doketfire/doketfire/internal/authn"
 	"github.com/doketfire/doketfire/internal/policy"
+	"github.com/doketfire/doketfire/internal/query"
 	"github.com/doketfire/doketfire/internal/realtime"
 	"github.com/doketfire/doketfire/internal/schema"
 )
@@ -193,7 +195,8 @@ func (s *Server) handleRealtimeSubscribe(w http.ResponseWriter, r *http.Request)
 	}
 	p := s.principal(r)
 	for _, raw := range req.Subscriptions {
-		collection, _, _ := strings.Cut(strings.TrimSpace(raw), "/")
+		topic, rawQuery, _ := strings.Cut(strings.TrimSpace(raw), "?")
+		collection, _, _ := strings.Cut(topic, "/")
 		t, ok := s.schema.Table(collection)
 		if !ok || !t.Realtime {
 			s.writeError(w, r, apperr.E("api.realtime", apperr.CodeValidation,
@@ -208,6 +211,27 @@ func (s *Server) handleRealtimeSubscribe(w http.ResponseWriter, r *http.Request)
 				s.writeError(w, r, apperrInternal("api.realtime", "compile realtime policy", err))
 			}
 			return
+		}
+		if rawQuery != "" {
+			values, err := url.ParseQuery(rawQuery)
+			if err != nil {
+				s.writeError(w, r, apperr.E("api.realtime", apperr.CodeValidation,
+					"invalid subscription query", err).WithDetail("collection", collection))
+				return
+			}
+			if filterText := strings.TrimSpace(values.Get("filter")); filterText != "" {
+				expr, err := query.ParseFilter(filterText)
+				if err != nil {
+					s.writeError(w, r, apperr.E("api.realtime", apperr.CodeValidation,
+						"invalid subscription filter", err).WithDetail("collection", collection))
+					return
+				}
+				if err := query.ValidateExprFields(t, expr); err != nil {
+					s.writeError(w, r, apperr.E("api.realtime", apperr.CodeValidation,
+						"invalid subscription filter", err).WithDetail("collection", collection))
+					return
+				}
+			}
 		}
 	}
 

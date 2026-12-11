@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -26,6 +27,38 @@ type Config struct {
 	Query         QueryConfig         `yaml:"query"`
 	Realtime      RealtimeConfig      `yaml:"realtime"`
 	Observability ObservabilityConfig `yaml:"observability"`
+	// Webhooks are operator-configured outbound event deliveries over the
+	// realtime outbox. Empty disables the feature entirely.
+	Webhooks []WebhookConfig `yaml:"webhooks"`
+	// Mail configures transactional email (password reset, verification).
+	// An empty Host disables those flows.
+	Mail MailConfig `yaml:"mail"`
+}
+
+// MailConfig configures the SMTP sender. Port 0 defaults to 587 (STARTTLS);
+// port 465 uses implicit TLS. PasswordEnv names the environment variable
+// holding the SMTP password instead of putting it in the YAML file.
+type MailConfig struct {
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"`
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password,omitempty"`
+	PasswordEnv string `yaml:"password_env,omitempty"`
+	From        string `yaml:"from"`
+	AppURL      string `yaml:"app_url,omitempty"`
+}
+
+// WebhookConfig is one outbound webhook target. Collections and Actions
+// filter which outbox events are delivered; empty means "all". Secret signs
+// the payload (HMAC-SHA256); SecretEnv names an environment variable holding
+// the secret instead of putting it in the YAML file.
+type WebhookConfig struct {
+	Name        string   `yaml:"name"`
+	URL         string   `yaml:"url"`
+	Collections []string `yaml:"collections,omitempty"`
+	Actions     []string `yaml:"actions,omitempty"`
+	Secret      string   `yaml:"secret,omitempty"`
+	SecretEnv   string   `yaml:"secret_env,omitempty"`
 }
 
 // ServerConfig configures the HTTP/TLS listener.
@@ -97,12 +130,19 @@ type AuthConfig struct {
 	OAuth      map[string]OAuthProviderConfig `yaml:"oauth"`
 }
 
-// OAuthProviderConfig configures a GitHub- or Google-style OAuth2 provider.
+// OAuthProviderConfig configures an OAuth2/OIDC provider. GitHub and Google
+// carry built-in endpoint defaults; any other provider must declare its
+// authorize/token/userinfo URLs explicitly. Endpoint fields are optional
+// overrides for the built-ins (self-hosted endpoints, tests).
 type OAuthProviderConfig struct {
 	ClientID     string   `yaml:"client_id"`
 	ClientSecret string   `yaml:"client_secret"`
 	RedirectURL  string   `yaml:"redirect_url"`
-	Scopes       []string `yaml:"scopes"`
+	Scopes       []string `yaml:"scopes,omitempty"`
+	AuthorizeURL string   `yaml:"authorize_url,omitempty"`
+	TokenURL     string   `yaml:"token_url,omitempty"`
+	UserURL      string   `yaml:"user_url,omitempty"`
+	EmailsURL    string   `yaml:"emails_url,omitempty"`
 }
 
 // StorageConfig configures file storage.
@@ -334,20 +374,54 @@ func applyEnv(cfg *Config) error {
 	if v, ok := lookupEnv("DOKET_AUTH_AUDIENCE"); ok {
 		cfg.Auth.Audience = v
 	}
-	for _, provider := range []string{"github", "google"} {
-		envPrefix := "DOKET_AUTH_" + strings.ToUpper(provider) + "_"
-		key := strings.ToLower(provider)
-		pc := cfg.Auth.OAuth[key]
+	// OAuth env overrides apply to the built-in providers and to any
+	// provider already declared in YAML: DOKET_AUTH_<PROVIDER>_CLIENT_ID,
+	// _CLIENT_SECRET, _REDIRECT_URL, _AUTHORIZE_URL, _TOKEN_URL, _USER_URL.
+	providerNames := map[string]struct{}{"github": {}, "google": {}}
+	for name := range cfg.Auth.OAuth {
+		providerNames[strings.ToLower(name)] = struct{}{}
+	}
+	for key := range providerNames {
+		envPart := strings.Map(func(r rune) rune {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+				return r
+			default:
+				return '_'
+			}
+		}, strings.ToUpper(key))
+		envPrefix := "DOKET_AUTH_" + envPart + "_"
+		pc, existed := cfg.Auth.OAuth[key]
+		changed := existed
 		if v, ok := lookupEnv(envPrefix + "CLIENT_ID"); ok {
 			pc.ClientID = v
+			changed = true
 		}
 		if v, ok := lookupEnv(envPrefix + "CLIENT_SECRET"); ok {
 			pc.ClientSecret = v
+			changed = true
 		}
 		if v, ok := lookupEnv(envPrefix + "REDIRECT_URL"); ok {
 			pc.RedirectURL = v
+			changed = true
 		}
-		if pc.ClientID != "" || pc.ClientSecret != "" || pc.RedirectURL != "" {
+		if v, ok := lookupEnv(envPrefix + "AUTHORIZE_URL"); ok {
+			pc.AuthorizeURL = v
+			changed = true
+		}
+		if v, ok := lookupEnv(envPrefix + "TOKEN_URL"); ok {
+			pc.TokenURL = v
+			changed = true
+		}
+		if v, ok := lookupEnv(envPrefix + "USER_URL"); ok {
+			pc.UserURL = v
+			changed = true
+		}
+		if v, ok := lookupEnv(envPrefix + "EMAILS_URL"); ok {
+			pc.EmailsURL = v
+			changed = true
+		}
+		if changed {
 			if cfg.Auth.OAuth == nil {
 				cfg.Auth.OAuth = make(map[string]OAuthProviderConfig)
 			}
@@ -516,6 +590,26 @@ func (c Config) Validate() error {
 	if c.Auth.JWTSecret != "" && len(c.Auth.JWTSecret) < 32 {
 		return errors.New("config: auth.jwt_secret must be at least 32 bytes")
 	}
+	for name, pc := range c.Auth.OAuth {
+		builtin := name == "github" || name == "google"
+		if !builtin && (pc.AuthorizeURL == "" || pc.TokenURL == "" || pc.UserURL == "") {
+			return fmt.Errorf("config: auth.oauth.%s requires authorize_url, token_url and user_url (only github/google have built-in endpoints)", name)
+		}
+		for field, value := range map[string]string{
+			"authorize_url": pc.AuthorizeURL,
+			"token_url":     pc.TokenURL,
+			"user_url":      pc.UserURL,
+			"emails_url":    pc.EmailsURL,
+		} {
+			if value == "" {
+				continue
+			}
+			parsed, err := url.Parse(value)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				return fmt.Errorf("config: auth.oauth.%s.%s must be an http(s) URL", name, field)
+			}
+		}
+	}
 
 	switch c.Storage.Driver {
 	case "local":
@@ -569,6 +663,29 @@ func (c Config) Validate() error {
 	}
 	if c.Realtime.RetentionRows < 1 {
 		return errors.New("config: realtime.retention_rows must be >= 1")
+	}
+
+	for i, hook := range c.Webhooks {
+		parsed, err := url.Parse(hook.URL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("config: webhooks[%d].url must be an http(s) URL", i)
+		}
+		for _, action := range hook.Actions {
+			switch action {
+			case "create", "update", "delete":
+			default:
+				return fmt.Errorf("config: webhooks[%d].actions contains invalid action %q", i, action)
+			}
+		}
+	}
+
+	if c.Mail.Host != "" {
+		if strings.TrimSpace(c.Mail.From) == "" {
+			return errors.New("config: mail.from is required when mail.host is set")
+		}
+		if c.Mail.Port < 0 || c.Mail.Port > 65535 {
+			return fmt.Errorf("config: mail.port %d is out of range", c.Mail.Port)
+		}
 	}
 
 	switch c.Observability.LogLevel {

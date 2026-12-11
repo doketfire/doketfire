@@ -183,7 +183,10 @@ func isPublicRequest(r *http.Request) bool {
 func isPublicPath(path string) bool {
 	switch path {
 	case "/metrics", "/api/health", "/api/ready", "/api/openapi.json",
-		"/api/auth/register", "/api/auth/login", "/api/auth/refresh":
+		"/api/auth/register", "/api/auth/login", "/api/auth/refresh",
+		"/api/auth/anonymous", "/api/auth/custom-token/exchange", "/api/auth/methods",
+		"/api/auth/password-reset/request", "/api/auth/password-reset/confirm",
+		"/api/auth/verification/confirm":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/auth/oauth/")

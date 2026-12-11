@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/doketfire/doketfire/internal/authn"
+	"github.com/doketfire/doketfire/internal/query"
 	"github.com/doketfire/doketfire/internal/schema"
 )
 
@@ -49,6 +51,10 @@ type subscription struct {
 	collection string
 	id         string
 	isDoc      bool
+	// filter is the optional client-side query filter from
+	// "collection?filter=<expr>". It is evaluated against the projected
+	// record at delivery time, so hidden fields cannot act as an oracle.
+	filter query.Expr
 }
 
 // Hub fans out outbox events to SSE clients. Delivery is non-blocking: a slow
@@ -291,6 +297,9 @@ func (h *Hub) prepareLocked(c *Client, ev Event) (*Event, bool) {
 		} else {
 			safe = cloneMap(safe)
 		}
+		if sub.filter != nil && !query.EvalFilter(sub.filter, safe) {
+			continue
+		}
 		out := ev
 		out.Record = nil
 		out.Old = nil
@@ -356,6 +365,10 @@ func (h *Hub) Stats() Stats {
 	}
 }
 
+// maxSubscriptionFilterBytes bounds a single ?filter= expression. It keeps
+// subscribe payloads small and evaluation cheap per event.
+const maxSubscriptionFilterBytes = 1024
+
 func parseSubscriptions(subs []string) (map[string]subscription, error) {
 	const maxSubscriptions = 100
 	if len(subs) > maxSubscriptions {
@@ -367,7 +380,10 @@ func parseSubscriptions(subs []string) (map[string]subscription, error) {
 		if raw == "" {
 			continue
 		}
-		collection, id, hasID := strings.Cut(raw, "/")
+		// Topic grammar: collection[/<id>][?filter=<expr>]. Everything before
+		// the first "?" is the topic; the query part may only carry filter.
+		topic, rawQuery, hasQuery := strings.Cut(raw, "?")
+		collection, id, hasID := strings.Cut(topic, "/")
 		if !schema.ValidIdent(collection) {
 			return nil, fmt.Errorf("%w: invalid collection %q", ErrInvalidSubscription, collection)
 		}
@@ -380,9 +396,29 @@ func parseSubscriptions(subs []string) (map[string]subscription, error) {
 			sub.id = id
 			sub.isDoc = true
 		}
-		key := collection
-		if sub.isDoc {
-			key += "/" + id
+		key := topic
+		if hasQuery {
+			values, err := url.ParseQuery(rawQuery)
+			if err != nil {
+				return nil, fmt.Errorf("%w: invalid subscription query", ErrInvalidSubscription)
+			}
+			for name := range values {
+				if name != "filter" {
+					return nil, fmt.Errorf("%w: unsupported subscription option %q", ErrInvalidSubscription, name)
+				}
+			}
+			filterText := values.Get("filter")
+			if len(filterText) > maxSubscriptionFilterBytes {
+				return nil, fmt.Errorf("%w: subscription filter is too long", ErrInvalidSubscription)
+			}
+			if strings.TrimSpace(filterText) != "" {
+				filter, err := query.ParseFilter(filterText)
+				if err != nil {
+					return nil, fmt.Errorf("%w: invalid subscription filter: %w", ErrInvalidSubscription, err)
+				}
+				sub.filter = filter
+				key = topic + "?filter=" + filterText
+			}
 		}
 		out[key] = sub
 	}

@@ -40,7 +40,7 @@ type RevokeFilter struct {
 // ListUsers returns every account, newest first.
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, role, verified, created_at, updated_at, version
+		SELECT id, email, role, verified, anonymous, created_at, updated_at, version
 		FROM _dk_users
 		ORDER BY created_at DESC, id DESC`)
 	if err != nil {
@@ -51,12 +51,16 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	users := make([]User, 0, 16)
 	for rows.Next() {
 		var user User
+		var email sql.NullString
+		var anonymous int64
 		if err := rows.Scan(
-			&user.ID, &user.Email, &user.Role, &user.Verified,
+			&user.ID, &email, &user.Role, &user.Verified, &anonymous,
 			&user.CreatedAt, &user.UpdatedAt, &user.Version,
 		); err != nil {
 			return nil, fmt.Errorf("auth: scan user: %w", err)
 		}
+		user.Email = email.String
+		user.Anonymous = anonymous != 0
 		users = append(users, user)
 	}
 	if err := rows.Err(); err != nil {

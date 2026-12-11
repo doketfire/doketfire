@@ -30,6 +30,7 @@ import (
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/config"
 	"github.com/doketfire/doketfire/internal/files"
+	"github.com/doketfire/doketfire/internal/mailer"
 	"github.com/doketfire/doketfire/internal/policy"
 	"github.com/doketfire/doketfire/internal/query"
 	"github.com/doketfire/doketfire/internal/realtime"
@@ -108,7 +109,11 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		return fail(fmt.Errorf("schema drift: %s", strings.Join(report.Reasons, "; ")))
 	}
 
-	authSvc, err := auth.New(db, authConfig(cfg))
+	acfg, err := authConfig(cfg)
+	if err != nil {
+		return fail(fmt.Errorf("auth config: %w", err))
+	}
+	authSvc, err := auth.New(db, acfg)
 	if err != nil {
 		return fail(fmt.Errorf("auth service: %w", err))
 	}
@@ -132,6 +137,28 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 	rt, err := realtime.NewRuntime(ctx, db, sch, realtimeConfig(cfg))
 	if err != nil {
 		return fail(fmt.Errorf("realtime runtime: %w", err))
+	}
+	if len(cfg.Webhooks) > 0 {
+		hookConfigs := make([]realtime.WebhookConfig, 0, len(cfg.Webhooks))
+		for _, hook := range cfg.Webhooks {
+			secret := hook.Secret
+			if hook.SecretEnv != "" {
+				secret = os.Getenv(hook.SecretEnv)
+			}
+			hookConfigs = append(hookConfigs, realtime.WebhookConfig{
+				Name:        hook.Name,
+				URL:         hook.URL,
+				Collections: hook.Collections,
+				Actions:     hook.Actions,
+				Secret:      secret,
+			})
+		}
+		hooks, err := realtime.NewWebhooks(hookConfigs, realtime.WebhookOptions{})
+		if err != nil {
+			rt.Hub.Close()
+			return fail(fmt.Errorf("webhooks: %w", err))
+		}
+		rt.Publisher.SetOnPublish(hooks.Handle)
 	}
 	blobs, err := files.New(cfg.Storage.LocalDir, fileMaxSize(cfg))
 	if err != nil {
@@ -337,24 +364,41 @@ func newLogger(level string) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 }
 
-func authConfig(cfg config.Config) auth.Config {
+func authConfig(cfg config.Config) (auth.Config, error) {
 	oauth := make(map[string]auth.OAuthProviderConfig, len(cfg.Auth.OAuth))
 	for name, p := range cfg.Auth.OAuth {
-		oauth[name] = auth.OAuthProviderConfig{
+		oauth[strings.ToLower(name)] = auth.OAuthProviderConfig{
 			ClientID:     p.ClientID,
 			ClientSecret: p.ClientSecret,
 			RedirectURL:  p.RedirectURL,
 			Scopes:       p.Scopes,
+			AuthorizeURL: p.AuthorizeURL,
+			TokenURL:     p.TokenURL,
+			UserURL:      p.UserURL,
+			EmailsURL:    p.EmailsURL,
 		}
 	}
-	return auth.Config{
+	out := auth.Config{
 		Secret:     []byte(cfg.Auth.JWTSecret),
 		AccessTTL:  cfg.Auth.AccessTTL,
 		RefreshTTL: cfg.Auth.RefreshTTL,
 		Issuer:     cfg.Auth.Issuer,
 		Audience:   cfg.Auth.Audience,
 		OAuth:      oauth,
+		MailAppURL: cfg.Mail.AppURL,
 	}
+	if cfg.Mail.Host != "" {
+		password := cfg.Mail.Password
+		if cfg.Mail.PasswordEnv != "" {
+			password = os.Getenv(cfg.Mail.PasswordEnv)
+		}
+		sender, err := mailer.NewSMTP(cfg.Mail.Host, cfg.Mail.Port, cfg.Mail.Username, password, cfg.Mail.From)
+		if err != nil {
+			return auth.Config{}, err
+		}
+		out.Mailer = sender
+	}
+	return out, nil
 }
 
 func fileMaxSize(cfg config.Config) int64 {

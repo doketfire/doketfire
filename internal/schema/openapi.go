@@ -350,7 +350,7 @@ func listOperation(t *Table, baseName, listName string) orderedObject {
 		queryParam("limit", "Maximum records per page", "integer"),
 		queryParam("cursor", "Opaque pagination cursor", "string"),
 		queryParam("fields", "Comma-separated fields to project", "string"),
-		queryParam("include", "Comma-separated relations to include", "string"),
+		queryParam("expand", "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)", "string"),
 	}
 	op := orderedObject{
 		{Key: "operationId", Value: "list" + baseName},
@@ -391,7 +391,7 @@ func readOperation(t *Table, baseName, recordName string) orderedObject {
 	params := []orderedObject{
 		pathIDParam(),
 		queryParam("fields", "Comma-separated fields to project", "string"),
-		queryParam("include", "Comma-separated relations to include", "string"),
+		queryParam("expand", "Comma-separated relation paths to expand (e.g. author_id,post_id.author_id)", "string"),
 	}
 	op := orderedObject{
 		{Key: "operationId", Value: "get" + baseName},

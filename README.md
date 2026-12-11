@@ -9,9 +9,11 @@ Doketfire is a self-hosted backend in a single Go binary. It provides a REST API
 ## Features
 
 - Declarative collections, fields, indexes, relationships, and permissions.
-- JSON REST API with filtering, sorting, pagination, and batch writes.
-- Password and OAuth authentication, JWTs, and API keys.
-- CEL access rules and server-sent realtime events.
+- JSON REST API with filtering, sorting, pagination, batch writes, and relation expansion (`?expand=author_id`).
+- Password and OAuth2/OIDC authentication (GitHub, Google, or any provider declared in config), JWTs, API keys, anonymous sign-in, Firebase-style custom tokens for trusted backends, password reset / email verification over SMTP (standard library only; disabled until `mail:` is configured), and self-service session listing/revocation.
+- CEL access rules and server-sent realtime events with per-subscription filters (`posts?filter=published = true`).
+- Outbound webhooks over the same transactional outbox: HMAC-signed, retried with backoff, filtered by collection and action.
+- Superuser SQL console (`POST /api/admin/sql`) for inspection and repairs the REST surface cannot express.
 - Local file uploads and an embedded admin panel at `/_/`.
 - Add fields from the admin panel and apply them without restarting. The panel updates the configured schema YAML, so the server needs write access to that file.
 - SQLite is the supported database engine. Doketfire currently runs as a single server instance.
@@ -90,6 +92,29 @@ curl -G http://127.0.0.1:8090/api/collections/posts/records \
   --data-urlencode 'sort=-created_at'
 ```
 
+Expand relations (foreign keys stay untouched; related records land under an `expand` object and still pass the target collection's read rules):
+
+```sh
+curl -G http://127.0.0.1:8090/api/collections/posts/records \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
+  --data-urlencode 'expand=author_id'
+```
+
+Guest sessions and backend-minted custom tokens (Firebase-style):
+
+```sh
+# Anonymous guest account (no email/password)
+curl -s http://127.0.0.1:8090/api/auth/anonymous -X POST
+
+# Admin or API-key callers mint a custom token; the client exchanges it once.
+# Custom claims propagate to the access token as request.auth.claims in CEL rules.
+curl -s http://127.0.0.1:8090/api/auth/custom-token \
+  -H 'Authorization: Bearer ADMIN_OR_API_KEY' -H 'Content-Type: application/json' \
+  -d '{"uid":"external-123","claims":{"tenant":"acme"}}'
+curl -s http://127.0.0.1:8090/api/auth/custom-token/exchange \
+  -H 'Content-Type: application/json' -d '{"token":"CUSTOM_TOKEN"}'
+```
+
 Realtime subscriptions use SSE at `/api/realtime`. Prometheus metrics are exposed at `/metrics`.
 
 ## Configuration
@@ -106,6 +131,19 @@ database:
 storage:
   driver: local
   local_dir: ./data/files
+webhooks:
+  - name: crm
+    url: https://example.com/hook
+    collections: [posts]
+    actions: [create, update]
+    secret_env: DOKET_WEBHOOK_CRM_SECRET
+mail:
+  host: smtp.example.com
+  port: 587
+  username: doketfire
+  password_env: SMTP_PASSWORD
+  from: no-reply@example.com
+  app_url: https://app.example.com
 ```
 
 Environment variables override YAML settings. Common options:
@@ -157,6 +195,7 @@ doketfire doctor [-config FILE]
 doketfire superuser [-config FILE] -email EMAIL -password PASSWORD
 doketfire backup [-config FILE] [-out FILE]
 doketfire restore [-config FILE] [-in FILE]
+doketfire rollback [-config FILE] -to VERSION
 doketfire healthcheck [-url URL]
 ```
 
