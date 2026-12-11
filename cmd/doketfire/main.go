@@ -31,6 +31,7 @@ commands:
   serve       run the v1 HTTP server
   backup      create a logical backup archive (-out file)
   restore     restore a backup archive or legacy SQLite file (-in file)
+  rollback    roll system migrations back to a version (-to N)
   check       validate config, schema and database
   doctor      check integrity, drift, migrations, permissions and disk space
   healthcheck probe a health endpoint (used by container healthchecks)
@@ -65,6 +66,8 @@ func run(args []string) error {
 		return backupCommand(args[1:])
 	case "restore":
 		return restoreCommand(args[1:])
+	case "rollback":
+		return rollbackCommand(args[1:])
 	case "check":
 		return checkCommand(args[1:])
 	case "doctor":

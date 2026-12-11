@@ -36,10 +36,15 @@ type DB interface {
 
 // Migration is a single versioned SQL migration. Version must be greater than
 // zero and unique within a call to Apply.
+//
+// Down is the optional inverse SQL used by RollbackTo. It is not part of the
+// recorded checksum (which pins SQL only), so migrations applied before Down
+// existed stay valid; rolling back across a migration without Down fails.
 type Migration struct {
 	Version int64
 	Name    string
 	SQL     string
+	Down    string
 }
 
 // Applied is a row of the _dk_migrations bookkeeping table. AppliedAt is a
@@ -138,6 +143,89 @@ func Apply(ctx context.Context, db DB, migrations []Migration) ([]Migration, err
 		done = append(done, m)
 	}
 	return done, nil
+}
+
+// RollbackTo rolls back every applied migration with a version greater than
+// toVersion, newest first, each in its own transaction. It returns the
+// migrations rolled back by this call, in rollback order. A version missing
+// from migrations or without Down SQL aborts the rollback: versions already
+// rolled back stay rolled back and the rest remain applied.
+func RollbackTo(ctx context.Context, db DB, migrations []Migration, toVersion int64) ([]Migration, error) {
+	if toVersion < 0 {
+		return nil, fmt.Errorf("migrate: rollback target %d is invalid: must be >= 0", toVersion)
+	}
+	sorted, err := validate(migrations)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := EnsureTable(ctx, db); err != nil {
+		return nil, err
+	}
+	applied, err := appliedMigrations(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	byVersion := make(map[int64]Migration, len(sorted))
+	for _, m := range sorted {
+		byVersion[m.Version] = m
+	}
+
+	pending := make([]Applied, 0)
+	for _, a := range applied {
+		if a.Version > toVersion {
+			pending = append(pending, a)
+		}
+	}
+	slices.SortFunc(pending, func(a, b Applied) int {
+		return cmp.Compare(b.Version, a.Version)
+	})
+
+	done := make([]Migration, 0, len(pending))
+	for _, a := range pending {
+		m, ok := byVersion[a.Version]
+		if !ok {
+			return done, fmt.Errorf("migrate: no definition for applied version %d (%q), cannot roll back", a.Version, a.Name)
+		}
+		if strings.TrimSpace(m.Down) == "" {
+			return done, fmt.Errorf("migrate: version %d (%q) has no down migration", m.Version, m.Name)
+		}
+		if sum := checksum(m.SQL); a.Checksum != sum {
+			return done, fmt.Errorf(
+				"migrate: version %d (%q) was applied with checksum %s, but its SQL now has checksum %s",
+				m.Version, m.Name, a.Checksum, sum,
+			)
+		}
+		if err := rollbackOne(ctx, db, m); err != nil {
+			return done, err
+		}
+		done = append(done, m)
+	}
+	return done, nil
+}
+
+func rollbackOne(ctx context.Context, db DB, m Migration) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: begin transaction for rollback of version %d (%q): %w", m.Version, m.Name, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, m.Down); err != nil {
+		return fmt.Errorf("migrate: roll back version %d (%q): %w", m.Version, m.Name, err)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM _dk_migrations WHERE version = ?`, m.Version,
+	); err != nil {
+		return fmt.Errorf("migrate: remove version %d from bookkeeping: %w", m.Version, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate: commit rollback of version %d (%q): %w", m.Version, m.Name, err)
+	}
+	return nil
 }
 
 func applyOne(ctx context.Context, db DB, m Migration) error {

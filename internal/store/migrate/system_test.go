@@ -23,7 +23,7 @@ func TestSystemMigrationsApplyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
-	if len(first) != 4 || first[0].Version != 1 || first[1].Version != 2 || first[2].Version != 3 || first[3].Version != 4 {
+	if len(first) != 5 || first[0].Version != 1 || first[1].Version != 2 || first[2].Version != 3 || first[3].Version != 4 || first[4].Version != 5 {
 		t.Fatalf("applied = %+v", first)
 	}
 	second, err := Apply(ctx, db, SystemMigrations())
