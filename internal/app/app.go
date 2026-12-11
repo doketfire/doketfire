@@ -30,6 +30,7 @@ import (
 	"github.com/doketfire/doketfire/internal/auth"
 	"github.com/doketfire/doketfire/internal/config"
 	"github.com/doketfire/doketfire/internal/files"
+	"github.com/doketfire/doketfire/internal/jobs"
 	"github.com/doketfire/doketfire/internal/mailer"
 	"github.com/doketfire/doketfire/internal/policy"
 	"github.com/doketfire/doketfire/internal/query"
@@ -53,12 +54,13 @@ type App struct {
 	Handler http.Handler
 	HTTP    *http.Server
 
-	runtime  *realtime.Runtime
-	tlsCfg   *tls.Config
-	certFile string
-	keyFile  string
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	runtime   *realtime.Runtime
+	scheduler *jobs.Scheduler
+	tlsCfg    *tls.Config
+	certFile  string
+	keyFile   string
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // New validates the configuration, prepares the database and builds every v1
@@ -160,6 +162,21 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 		}
 		rt.Publisher.SetOnPublish(hooks.Handle)
 	}
+	var scheduler *jobs.Scheduler
+	if jobList := jobsConfig(cfg); len(jobList) > 0 {
+		scheduler, err = jobs.New(jobList, jobs.Options{
+			RunSQL: func(ctx context.Context, stmt string) error {
+				_, err := db.ExecContext(ctx, stmt)
+				return err
+			},
+			Post:   jobs.HTTPPoster(http.DefaultClient),
+			Logger: logger,
+		})
+		if err != nil {
+			rt.Hub.Close()
+			return fail(fmt.Errorf("jobs scheduler: %w", err))
+		}
+	}
 	blobs, err := files.New(cfg.Storage.LocalDir, fileMaxSize(cfg))
 	if err != nil {
 		rt.Hub.Close()
@@ -209,13 +226,14 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 	}
 
 	a := &App{
-		Config:  cfg,
-		Version: version,
-		Logger:  logger,
-		DB:      db,
-		Files:   fileSvc,
-		Handler: withUI(apiHandler),
-		runtime: rt,
+		Config:    cfg,
+		Version:   version,
+		Logger:    logger,
+		DB:        db,
+		Files:     fileSvc,
+		Handler:   withUI(apiHandler),
+		runtime:   rt,
+		scheduler: scheduler,
 	}
 	addr := cfg.Server.Addr
 	switch cfg.Server.TLS.Mode {
@@ -269,6 +287,17 @@ func (a *App) Run(ctx context.Context) error {
 		defer a.wg.Done()
 		a.runOptimizer(runCtx)
 	}()
+
+	if a.scheduler != nil {
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			if err := a.scheduler.Run(runCtx); err != nil && !errors.Is(err, context.Canceled) {
+				a.Logger.Error("jobs scheduler stopped", "err", err)
+				cancel()
+			}
+		}()
+	}
 
 	errCh := make(chan error, 1)
 	a.wg.Add(1)
@@ -421,6 +450,21 @@ func fileBuckets(cfg config.Config) map[string]files.Bucket {
 		}
 	}
 	return buckets
+}
+
+// jobsConfig converts the operator-configured jobs into scheduler jobs.
+// Empty means no scheduler is built and startup behavior is unchanged.
+func jobsConfig(cfg config.Config) []jobs.Job {
+	out := make([]jobs.Job, 0, len(cfg.Jobs))
+	for _, job := range cfg.Jobs {
+		out = append(out, jobs.Job{
+			Name:  job.Name,
+			Every: time.Duration(job.Every),
+			SQL:   job.SQL,
+			URL:   job.URL,
+		})
+	}
+	return out
 }
 
 func realtimeConfig(cfg config.Config) realtime.Config {
