@@ -126,6 +126,29 @@ export function relationLabel(record, labelField = 'id') {
   return String(value)
 }
 
+/**
+ * Etiqueta legible de un registro expandido (`?expand=`).
+ * Busca un escalar string/número no vacío en orden de prioridad, luego en
+ * `refField` si se indica y, como último recurso, en `id`.
+ */
+export function expandedRelationLabel(expanded, refField = '') {
+  if (!expanded || typeof expanded !== 'object') return ''
+  const scalar = (value) => {
+    if (typeof value === 'string') return value.trim() ? String(value) : ''
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+    return ''
+  }
+  for (const key of RELATION_LABEL_PRIORITY) {
+    const label = scalar(expanded[key])
+    if (label) return label
+  }
+  if (refField) {
+    const label = scalar(expanded[refField])
+    if (label) return label
+  }
+  return scalar(expanded.id)
+}
+
 function textLength(value) {
   return [...String(value)].length
 }

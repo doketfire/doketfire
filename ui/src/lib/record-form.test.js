@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   buildRecordBody,
   defaultFormValues,
+  expandedRelationLabel,
   fieldKind,
   formValue,
   parseFormValue,
@@ -58,6 +59,48 @@ describe('relaciones', () => {
     expect(relationCollectionName('_dk_users')).toBe('users')
     expect(relationCollectionName('posts')).toBe('posts')
     expect(relationCollectionName(undefined)).toBe('')
+  })
+})
+
+describe('expandedRelationLabel', () => {
+  it('respeta la prioridad title, name, label, slug y email', () => {
+    expect(expandedRelationLabel({
+      title: 'Título', name: 'Nombre', label: 'Etiqueta', slug: 'titulo', email: 'a@example.com',
+    })).toBe('Título')
+    expect(expandedRelationLabel({
+      name: 'Nombre', label: 'Etiqueta', slug: 'titulo', email: 'a@example.com',
+    })).toBe('Nombre')
+    expect(expandedRelationLabel({
+      label: 'Etiqueta', slug: 'titulo', email: 'a@example.com',
+    })).toBe('Etiqueta')
+    expect(expandedRelationLabel({ slug: 'titulo', email: 'a@example.com' })).toBe('titulo')
+    expect(expandedRelationLabel({ email: 'a@example.com' })).toBe('a@example.com')
+  })
+
+  it('omite valores vacíos, nulos u objetos y convierte números a texto', () => {
+    expect(expandedRelationLabel({
+      title: '', name: null, label: {}, slug: [], email: 'a@example.com',
+    })).toBe('a@example.com')
+    expect(expandedRelationLabel({ title: {}, name: 'Nombre' })).toBe('Nombre')
+    expect(expandedRelationLabel({ title: 0, name: 'Nombre' })).toBe('0')
+    expect(expandedRelationLabel({ name: 42 })).toBe('42')
+  })
+
+  it('usa refField cuando ninguna prioridad aplica y el id como último recurso', () => {
+    expect(expandedRelationLabel({ code: 'ABC-1', id: '01J' }, 'code')).toBe('ABC-1')
+    expect(expandedRelationLabel({ name: 'Nombre', code: 'ABC-1' }, 'code')).toBe('Nombre')
+    expect(expandedRelationLabel({ code: {}, id: '01J' }, 'code')).toBe('01J')
+    expect(expandedRelationLabel({ code: '', id: 123 }, 'code')).toBe('123')
+    expect(expandedRelationLabel({ id: '01J' })).toBe('01J')
+  })
+
+  it('devuelve vacío si no hay un escalar legible', () => {
+    expect(expandedRelationLabel(null)).toBe('')
+    expect(expandedRelationLabel(undefined)).toBe('')
+    expect(expandedRelationLabel({})).toBe('')
+    expect(expandedRelationLabel({ title: {}, name: '', label: null, id: null })).toBe('')
+    expect(expandedRelationLabel({ title: true, id: '' })).toBe('')
+    expect(expandedRelationLabel('texto')).toBe('')
   })
 })
 

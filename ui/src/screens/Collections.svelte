@@ -6,6 +6,7 @@
   import {
     buildRecordBody,
     defaultFormValues,
+    expandedRelationLabel,
     fieldKind,
     formValue,
     relationCollectionName,
@@ -96,6 +97,14 @@
     if (value === null || value === undefined) return '—'
     if (typeof value === 'object') return truncate(JSON.stringify(value), 40)
     return truncate(String(value), 40)
+  }
+
+  function recordCellValue(record, field) {
+    if (fieldKind(field) === 'relation') {
+      const label = expandedRelationLabel(record.expand?.[field.name], field.ref?.field || '')
+      if (label) return displayValue(label)
+    }
+    return displayValue(record[field.name])
   }
 
   function resetPagination() {
@@ -226,27 +235,65 @@
     }
   }
 
+  function expandableRelationFields() {
+    if (!detail || detail.type === 'auth') return []
+    return visibleFields
+      .filter((field) => fieldKind(field) === 'relation')
+      .slice(0, 10)
+      .map((field) => field.name)
+  }
+
+  async function loadExpandedRelations(collection, params) {
+    try {
+      const data = await api(`/api/collections/${encodeURIComponent(collection)}/records`, {
+        key: `records-expand-${collection}`,
+        params,
+      })
+      if (collection !== selected) return
+      const expandById = new Map()
+      for (const row of data?.records || []) {
+        if (row && typeof row === 'object' && row.expand && typeof row.expand === 'object') {
+          expandById.set(row.id, row.expand)
+        }
+      }
+      if (!expandById.size) return
+      records = records.map((record) =>
+        expandById.has(record.id) ? { ...record, expand: expandById.get(record.id) } : record
+      )
+    } catch {
+      // Silencioso a propósito: la tabla ya muestra los IDs sin expandir.
+    }
+  }
+
   async function loadRecords() {
     if (!selected) return
+    const collection = selected
     recordsLoading = true
     recordsError = ''
+    let expandRequest = null
     try {
       const params = {}
       if (query.filter) params.filter = query.filter
       if (query.sort) params.sort = query.sort
       if (cursor) params.cursor = cursor
       params.limit = query.limit || 25
-      const data = await api(`/api/admin/collections/${encodeURIComponent(selected)}/records`, {
-        key: `records-${selected}`,
+      const expandFields = expandableRelationFields()
+      if (expandFields.length) {
+        expandRequest = { collection, params: { ...params, expand: expandFields.join(',') } }
+      }
+      const data = await api(`/api/admin/collections/${encodeURIComponent(collection)}/records`, {
+        key: `records-${collection}`,
         params,
       })
       records = data?.items || []
       nextCursor = data?.nextCursor || ''
     } catch (error) {
       recordsError = error instanceof Error ? error.message : String(error)
+      expandRequest = null
     } finally {
       recordsLoading = false
     }
+    if (expandRequest) void loadExpandedRelations(expandRequest.collection, expandRequest.params)
   }
 
   function searchRecords() {
@@ -257,8 +304,10 @@
   async function openRecord(record = null) {
     recordMode = record ? 'edit' : 'create'
     recordId = record?.id || ''
-    recordJson = JSON.stringify(record || {}, null, 2)
-    syncFormFromJson(record || {}, { defaults: !record })
+    const recordData = { ...(record || {}) }
+    delete recordData.expand
+    recordJson = JSON.stringify(recordData, null, 2)
+    syncFormFromJson(recordData, { defaults: !record })
     if (!record && detail?.type === 'auth') {
       recordValues = { ...recordValues, role: recordValues.role || 'user', password: '' }
     }
@@ -352,7 +401,7 @@
       }
       body.password = password
     }
-    for (const key of ['id', 'created', 'updated', 'passwordHash', 'tokenKey']) delete body[key]
+    for (const key of ['id', 'created', 'updated', 'passwordHash', 'tokenKey', 'expand']) delete body[key]
     savingRecord = true
     try {
       const path = `/api/admin/collections/${encodeURIComponent(selected)}/records`
@@ -577,7 +626,7 @@
                         <tr>
                           <td class="id-pill" title={record.id}>{truncate(record.id, 10)}</td>
                           {#each visibleFields as field (field.name)}
-                            <td class="truncate">{displayValue(record[field.name])}</td>
+                            <td class="truncate">{recordCellValue(record, field)}</td>
                           {/each}
                           <td class="nowrap tiny muted">{formatDate(record.updated || record.updated_at || record.created || record.created_at)}</td>
                           <td>
