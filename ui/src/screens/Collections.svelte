@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { api } from '../lib/api.js'
   import { SYSTEM_FIELDS } from '../lib/api-reference.js'
   import { formatDate, formatNumber, truncate } from '../lib/format.js'
@@ -18,6 +18,7 @@
   import Icon from '../lib/components/Icon.svelte'
   import Modal from '../lib/components/Modal.svelte'
   import ConfirmDialog from '../lib/components/ConfirmDialog.svelte'
+  import StateBlock from '../lib/components/StateBlock.svelte'
 
   const ruleOps = [
     ['list', 'Ver lista'],
@@ -28,6 +29,7 @@
   ]
 
   let collections = $state([])
+  let collectionFilter = $state('')
   let selected = $state('')
   let detail = $state(null)
   let loading = $state(false)
@@ -85,6 +87,12 @@
   const visibleFields = $derived(
     (detail?.fields || []).filter((f) => !SYSTEM_FIELDS.has(f.name))
   )
+
+  const filteredCollections = $derived.by(() => {
+    const term = collectionFilter.trim().toLowerCase()
+    if (!term) return collections
+    return collections.filter((col) => col.name.toLowerCase().includes(term))
+  })
 
   function fieldLabel(name) {
     return String(name || '')
@@ -301,6 +309,26 @@
     loadRecords()
   }
 
+  function clearRecordQuery() {
+    query.filter = ''
+    query.sort = ''
+    searchRecords()
+  }
+
+  // Orden al hacer clic en una cabecera: ascendente → descendente → sin orden.
+  function sortBy(key) {
+    if (query.sort === key) query.sort = `-${key}`
+    else if (query.sort === `-${key}`) query.sort = ''
+    else query.sort = key
+    searchRecords()
+  }
+
+  function sortState(key) {
+    if (query.sort === key) return 'ascending'
+    if (query.sort === `-${key}`) return 'descending'
+    return undefined
+  }
+
   async function openRecord(record = null) {
     recordMode = record ? 'edit' : 'create'
     recordId = record?.id || ''
@@ -313,6 +341,14 @@
     }
     recordOpen = true
     await loadRelationOptions()
+    await tick()
+    // El <dialog> tarda un instante en abrirse; enfoca el primer campo al final.
+    setTimeout(() => {
+      const first = document.querySelector(
+        '#record-form input:not([type="hidden"]):not([disabled]), #record-form select:not([disabled]), #record-form textarea:not([disabled])'
+      )
+      first?.focus({ preventScroll: true })
+    }, 80)
   }
 
   async function loadRelationOptions() {
@@ -478,7 +514,11 @@
   </div>
 
   {#if listError}
-    <div class="callout callout-danger">{listError}</div>
+    <div class="callout callout-danger">
+      <span>{listError}</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" onclick={() => loadCollections()}>Reintentar</button>
+    </div>
   {/if}
 
   <div class="callout callout-info">
@@ -497,12 +537,25 @@
         <span class="spacer"></span>
         <span class="badge">{collections.length}</span>
       </div>
+      {#if collections.length > 6}
+        <div class="search-input mb-2">
+          <Icon name="search" size={14} />
+          <input
+            class="input"
+            type="search"
+            placeholder="Filtrar colecciones"
+            bind:value={collectionFilter}
+            aria-label="Filtrar colecciones"
+          />
+        </div>
+      {/if}
       <div class="stack list-stack">
-        {#each collections as col (col.name)}
+        {#each filteredCollections as col (col.name)}
           <button
             type="button"
             class="btn btn-ghost btn-block collection-btn"
             class:btn-subtle={selected === col.name}
+            aria-current={selected === col.name || undefined}
             onclick={() => selectCollection(col.name)}
           >
             <Icon name={col.type === 'auth' ? 'users' : 'database'} size={14} />
@@ -511,14 +564,21 @@
             <span class="badge">{col.documentCount}</span>
           </button>
         {:else}
-          <p class="muted tiny center">No hay colecciones todavía.</p>
+          {#if collectionFilter.trim()}
+            <p class="muted tiny center">Sin coincidencias para «{collectionFilter.trim()}».</p>
+            <div class="center">
+              <button type="button" class="btn btn-xs btn-ghost" onclick={() => (collectionFilter = '')}>Limpiar filtro</button>
+            </div>
+          {:else}
+            <p class="muted tiny center">No hay colecciones todavía.</p>
+          {/if}
         {/each}
       </div>
     </aside>
 
     <section class="card detail-panel">
       {#if loading && !detail}
-        <p class="center muted">Cargando…</p>
+        <StateBlock kind="loading" title="Cargando colección…" />
       {:else if !detail}
         <div class="welcome center">
           <div class="welcome-icon" aria-hidden="true"><Icon name="database" size={28} /></div>
@@ -573,6 +633,7 @@
                     bind:value={query.filter}
                     aria-label="Filtrar documentos"
                     onkeydown={(e) => e.key === 'Enter' && searchRecords()}
+                    oninput={(e) => { if (!e.currentTarget.value) searchRecords() }}
                   />
                 </div>
                 <input
@@ -584,23 +645,34 @@
                   onkeydown={(e) => e.key === 'Enter' && searchRecords()}
                   style="max-width: 170px;"
                 />
-                <input
+                <select
                   class="input"
-                  type="number"
-                  min="1"
-                  max="100"
                   bind:value={query.limit}
-                  aria-label="Límite"
+                  aria-label="Registros por página"
+                  title="Registros por página"
                   onchange={searchRecords}
-                  style="max-width: 90px;"
-                />
+                  style="max-width: 110px;"
+                >
+                  {#each [10, 25, 50, 100] as pageSize}
+                    <option value={pageSize}>{pageSize} / pág.</option>
+                  {/each}
+                </select>
                 <button type="button" class="btn btn-sm" onclick={searchRecords}>Buscar</button>
               </div>
 
               {#if recordsError}
-                <div class="callout callout-danger">{recordsError}</div>
+                <div class="callout callout-danger">
+                  <span>{recordsError}</span>
+                  <span class="spacer"></span>
+                  <button type="button" class="btn btn-sm" onclick={() => loadRecords()}>Reintentar</button>
+                </div>
               {:else if recordsLoading}
-                <p class="center muted">Cargando documentos…</p>
+                <StateBlock kind="loading" title="Cargando documentos…" />
+              {:else if !records.length && (query.filter || query.sort)}
+                <div class="center stack empty-records">
+                  <p class="muted">Sin resultados para este filtro.</p>
+                  <button type="button" class="btn" onclick={clearRecordQuery}>Limpiar filtro</button>
+                </div>
               {:else if !records.length}
                 <div class="center stack empty-records">
                   <p class="muted">No hay documentos todavía.</p>
@@ -609,15 +681,30 @@
                   </button>
                 </div>
               {:else}
+                {#snippet sortHeader(key, label)}
+                  <th aria-sort={sortState(key)}>
+                    <button
+                      type="button"
+                      class="th-sort"
+                      title={`Ordenar por ${label}`}
+                      onclick={() => sortBy(key)}
+                    >
+                      <span>{label}</span>
+                      {#if sortState(key)}
+                        <span class="sort-arrow" aria-hidden="true">{query.sort.startsWith('-') ? '▼' : '▲'}</span>
+                      {/if}
+                    </button>
+                  </th>
+                {/snippet}
                 <div class="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>ID</th>
+                        {@render sortHeader('id', 'ID')}
                         {#each visibleFields as field (field.name)}
-                          <th>{fieldLabel(field.name)}</th>
+                          {@render sortHeader(field.name, fieldLabel(field.name))}
                         {/each}
-                        <th>Actualizado</th>
+                        {@render sortHeader('updated', 'Actualizado')}
                         <th>Acciones</th>
                       </tr>
                     </thead>
@@ -632,7 +719,7 @@
                           <td>
                             <div class="row-actions">
                               <button type="button" class="btn btn-xs" onclick={() => openRecord(record)}>Editar</button>
-                              <button type="button" class="btn btn-xs btn-danger" onclick={() => { deleteRecordTarget = record; deleteRecordOpen = true }}>Borrar</button>
+                              <button type="button" class="btn btn-xs btn-danger" title={`Eliminar documento ${record.id}`} onclick={() => { deleteRecordTarget = record; deleteRecordOpen = true }}>Borrar</button>
                             </div>
                           </td>
                         </tr>
@@ -815,7 +902,7 @@
 </div>
 
 <Modal bind:open={recordOpen} title={recordMode === 'create' ? (detail?.type === 'auth' ? 'Nuevo usuario' : 'Nuevo documento') : 'Editar documento'} subtitle={recordMode === 'edit' ? `ID ${recordId}` : detail?.name} wide>
-  <form class="form-stack" onsubmit={(e) => { e.preventDefault(); saveRecord() }}>
+  <form id="record-form" class="form-stack" onsubmit={(e) => { e.preventDefault(); saveRecord() }}>
     {#if formFields.length}
       <p class="muted tiny">Los campos con <span class="required-mark">*</span> son obligatorios.</p>
       <div class="form-grid">
@@ -946,6 +1033,13 @@
     border-radius: 16px; background: var(--brand-soft); color: var(--brand);
   }
   .required-mark { color: var(--danger); font-weight: 700; }
+  .th-sort {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: none; border: 0; padding: 0;
+    font: inherit; color: inherit; cursor: pointer;
+  }
+  .th-sort:hover { color: var(--text); }
+  .sort-arrow { font-size: 9px; line-height: 1; }
   .adv-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--bg-elevated); }
   .adv-box summary { cursor: pointer; font-weight: 600; font-size: 13px; }
   .access-row { align-items: center; }

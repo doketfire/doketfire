@@ -4,6 +4,7 @@
   import { formatNumber } from '../lib/format.js'
   import { openCollection } from '../lib/stores.js'
   import Icon from '../lib/components/Icon.svelte'
+  import StateBlock from '../lib/components/StateBlock.svelte'
 
   const dispatch = createEventDispatcher()
 
@@ -45,9 +46,16 @@
   </div>
 
   {#if error}
-    <div class="callout callout-danger">{error}</div>
+    <div class="card">
+      <StateBlock
+        kind="error"
+        title="No se pudieron cargar las colecciones"
+        detail={error}
+        onRetry={load}
+      />
+    </div>
   {:else if loading}
-    <p class="center muted">Cargando…</p>
+    <StateBlock kind="loading" title="Cargando colecciones…" />
   {:else if !collections.length}
     <div class="welcome-stack">
       <div class="welcome-icon" aria-hidden="true"><Icon name="database" size={40} /></div>

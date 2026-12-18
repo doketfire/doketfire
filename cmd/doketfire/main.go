@@ -41,10 +41,14 @@ commands:
 `
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+
+	err := run(os.Args[1:])
+
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "doketfire:", err)
 		os.Exit(1)
 	}
+
 }
 
 func run(args []string) error {
@@ -82,16 +86,20 @@ func run(args []string) error {
 }
 
 func serveCommand(args []string) error {
+
 	cfgPath := configPath(args)
+
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfgPath, "config", cfgPath, "optional runtime YAML config (defaults + DOKET_* env otherwise)")
+
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
+
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err

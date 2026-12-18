@@ -206,11 +206,11 @@
     padding: 2px 6px;
     border-radius: 6px;
   }
-  .method-get { color: #2563eb; background: rgba(37, 99, 235, 0.12); }
-  .method-post { color: #15803d; background: rgba(21, 128, 61, 0.12); }
-  .method-patch { color: #b45309; background: rgba(180, 83, 9, 0.12); }
-  .method-put { color: #7c3aed; background: rgba(124, 58, 237, 0.12); }
-  .method-delete { color: #b91c1c; background: rgba(185, 28, 28, 0.12); }
+  .method-get { color: var(--info); background: var(--info-soft); }
+  .method-post { color: var(--success); background: var(--success-soft); }
+  .method-patch { color: var(--warning); background: var(--warning-soft); }
+  .method-put { color: var(--brand); background: var(--brand-soft); }
+  .method-delete { color: var(--danger); background: var(--danger-soft); }
   .code-block {
     margin: 0;
     padding: 12px 14px;

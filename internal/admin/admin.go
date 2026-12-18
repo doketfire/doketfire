@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -304,7 +305,7 @@ type Page struct {
 // caller is a superuser.
 func (s *Service) ListRecords(ctx context.Context, name, filter, sort, cursor string, limit int) (Page, error) {
 	if name == UsersCollection {
-		return s.listUsers(ctx, limit)
+		return s.listUsers(ctx, filter, sort, limit)
 	}
 	page, err := s.query.List(ctx, query.ListRequest{
 		Collection: name,
@@ -319,7 +320,10 @@ func (s *Service) ListRecords(ctx context.Context, name, filter, sort, cursor st
 	return Page{Items: page.Records, NextCursor: page.NextCursor}, nil
 }
 
-func (s *Service) listUsers(ctx context.Context, limit int) (Page, error) {
+// listUsers applies filter and sort in memory with the same semantics as
+// the document query path. Cursor pagination is not supported for users:
+// NextCursor is always empty, as before.
+func (s *Service) listUsers(ctx context.Context, filter, sortRaw string, limit int) (Page, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 500
 	}
@@ -327,14 +331,103 @@ func (s *Service) listUsers(ctx context.Context, limit int) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	if len(users) > limit {
-		users = users[:limit]
-	}
 	items := make([]map[string]any, 0, len(users))
 	for _, u := range users {
 		items = append(items, userRecord(u))
 	}
+	if strings.TrimSpace(filter) != "" {
+		expr, err := query.ParseFilter(filter)
+		if err != nil {
+			return Page{}, err
+		}
+		filtered := items[:0]
+		for _, item := range items {
+			if query.EvalFilter(expr, item) {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
+	if strings.TrimSpace(sortRaw) != "" {
+		keys, err := parseUserSort(sortRaw)
+		if err != nil {
+			return Page{}, err
+		}
+		sort.SliceStable(items, func(i, j int) bool {
+			for _, k := range keys {
+				if c := compareRecordValues(items[i][k.field], items[j][k.field]); c != 0 {
+					if k.desc {
+						return c > 0
+					}
+					return c < 0
+				}
+			}
+			return false
+		})
+	}
+	if len(items) > limit {
+		items = items[:limit]
+	}
 	return Page{Items: items}, nil
+}
+
+type userSortKey struct {
+	field string
+	desc  bool
+}
+
+func parseUserSort(raw string) ([]userSortKey, error) {
+	allowed := map[string]bool{
+		"id": true, "email": true, "role": true,
+		"verified": true, "created": true, "updated": true,
+	}
+	var keys []userSortKey
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key := userSortKey{field: part}
+		if strings.HasPrefix(part, "-") {
+			key.field = strings.TrimSpace(strings.TrimPrefix(part, "-"))
+			key.desc = true
+		}
+		if !allowed[key.field] {
+			return nil, fmt.Errorf("admin: unknown sort field %q", key.field)
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
+func compareRecordValues(a, b any) int {
+	switch av := a.(type) {
+	case string:
+		bv, _ := b.(string)
+		return strings.Compare(av, bv)
+	case bool:
+		bv, _ := b.(bool)
+		switch {
+		case av == bv:
+			return 0
+		case !av:
+			return -1
+		default:
+			return 1
+		}
+	case time.Time:
+		bv, _ := b.(time.Time)
+		switch {
+		case av.Before(bv):
+			return -1
+		case av.After(bv):
+			return 1
+		default:
+			return 0
+		}
+	default:
+		return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
+	}
 }
 
 func userRecord(u auth.User) map[string]any {

@@ -1,6 +1,7 @@
 <script>
   import { api } from '../lib/api.js'
   import { notify } from '../lib/stores.js'
+  import Icon from '../lib/components/Icon.svelte'
   import StateBlock from '../lib/components/StateBlock.svelte'
 
   let { setup = false, title = 'Doketfire', onSuccess = null } = $props()
@@ -10,6 +11,7 @@
   let error = $state('')
   let busy = $state(false)
   let isSetup = $state(false)
+  let showPassword = $state(false)
 
   $effect(() => {
     isSetup = setup
@@ -104,16 +106,28 @@
         <label class="field-label" for="auth-password">
           Contraseña{isSetup ? ' (mínimo 8 caracteres)' : ''}
         </label>
-        <input
-          id="auth-password"
-          class="input"
-          type="password"
-          autocomplete={isSetup ? 'new-password' : 'current-password'}
-          placeholder="••••••••"
-          minlength={isSetup ? 8 : undefined}
-          bind:value={password}
-          required
-        />
+        <div class="password-wrap">
+          <input
+            id="auth-password"
+            class="input"
+            type={showPassword ? 'text' : 'password'}
+            autocomplete={isSetup ? 'new-password' : 'current-password'}
+            placeholder="••••••••"
+            minlength={isSetup ? 8 : undefined}
+            bind:value={password}
+            required
+          />
+          <button
+            type="button"
+            class="password-toggle"
+            aria-pressed={showPassword}
+            aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            onclick={() => (showPassword = !showPassword)}
+          >
+            <Icon name="eye" size={16} />
+          </button>
+        </div>
       </div>
 
       {#if error}
@@ -127,3 +141,15 @@
     </form>
   </div>
 </main>
+
+<style>
+  .password-wrap { position: relative; }
+  .password-wrap .input { padding-right: 40px; }
+  .password-toggle {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    width: 28px; height: 28px; display: grid; place-items: center;
+    border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--text-muted);
+  }
+  .password-toggle:hover { color: var(--text); background: var(--bg-hover); }
+</style>
